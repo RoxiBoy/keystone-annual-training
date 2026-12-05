@@ -39,6 +39,13 @@ const AUDIT_EVENT_TYPES = [
   'Data Export',
   'Settings Changed',
   'Job Run',
+  'Access Code Issued',
+  'Access Code Revoked',
+  'Admin Login',
+  'Admin Login Failed',
+  'Admin Logout',
+  'Email Sent',
+  'Certificate Downloaded',
 ];
 
 export const VIDEO_PROGRESS_LIST: TrainingListDefinition = {
@@ -124,6 +131,53 @@ export const QUIZ_ANSWERS_LIST: TrainingListDefinition = {
   ],
 };
 
+export const ACCESS_CODES_LIST: TrainingListDefinition = {
+  name: 'AT Access Codes',
+  description:
+    'One row per employee per training year. Holds the access code the app compares at login and that Power Automate or Brevo can email. Restrict this list to training administrators.',
+  template: 'genericList',
+  columns: [
+    { name: 'EmployeeID', text: {}, indexed: true },
+    { name: 'EmployeeName', text: {} },
+    { name: 'EmployeeEmail', text: {} },
+    { name: 'TrainingYear', number: { decimalPlaces: 0 }, indexed: true },
+    { name: 'AccessCode', text: {} },
+    {
+      name: 'Status',
+      choice: { choices: ['Active', 'Revoked', 'Used'], allowTextEntry: false },
+    },
+    { name: 'IssuedAt', dateTime: { format: 'dateTime' } },
+    { name: 'IssuedBy', text: {} },
+    { name: 'LastUsedAt', dateTime: { format: 'dateTime' } },
+    { name: 'EmailSentAt', dateTime: { format: 'dateTime' } },
+    { name: 'Notes', text: { allowMultipleLines: true } },
+  ],
+};
+
+export const ADMINS_LIST: TrainingListDefinition = {
+  name: 'AT Admins',
+  description:
+    'Application-managed administrator accounts. Passwords are stored only as scrypt hashes. Restrict this list to IT administrators.',
+  template: 'genericList',
+  columns: [
+    { name: 'Username', text: {}, indexed: true },
+    { name: 'DisplayName', text: {} },
+    { name: 'Email', text: {} },
+    { name: 'PasswordHash', text: {} },
+    {
+      name: 'Role',
+      choice: {
+        choices: ['Training Admin', 'Supervisor', 'IT Admin'],
+        allowTextEntry: false,
+      },
+    },
+    { name: 'Active', boolean: {} },
+    { name: 'LastLoginAt', dateTime: { format: 'dateTime' } },
+    { name: 'CreatedAt', dateTime: { format: 'dateTime' } },
+    { name: 'Notes', text: { allowMultipleLines: true } },
+  ],
+};
+
 const FORM_COMMON_COLUMNS: ColumnDefinitionInput[] = [
   { name: 'RecordID', text: {}, indexed: true },
   { name: 'EmployeeID', text: {}, indexed: true },
@@ -143,6 +197,8 @@ const FORM_COMMON_COLUMNS: ColumnDefinitionInput[] = [
   { name: 'SignatureDate', dateTime: { format: 'dateOnly' } },
   { name: 'PDFLink', text: {} },
   { name: 'ContentHash', text: {} },
+  { name: 'DraftAnswersJSON', text: { allowMultipleLines: true } },
+  { name: 'AnswersJSON', text: { allowMultipleLines: true } },
   { name: 'IPHash', text: {} },
   { name: 'UserAgentHash', text: {} },
   { name: 'ReviewFlags', text: {} },
@@ -198,5 +254,7 @@ export const TRAINING_LIST_DEFINITIONS: TrainingListDefinition[] = [
   AUDIT_LIST,
   QUIZ_ATTEMPTS_LIST,
   QUIZ_ANSWERS_LIST,
+  ACCESS_CODES_LIST,
+  ADMINS_LIST,
   ...FORM_LIST_DEFINITIONS,
 ];

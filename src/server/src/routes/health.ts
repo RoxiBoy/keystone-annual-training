@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { env } from '../config/env.js';
+import { FORM_DEFINITIONS } from '../config/forms.js';
 import type { Services } from '../services.js';
 
 const startedAt = Date.now();
@@ -44,6 +45,20 @@ export function healthRoutes(services: Services) {
           const quizAnswersList = lists.find(
             (list) => list.name === env.QUIZ_ANSWERS_LIST_NAME,
           );
+          const formLists = Object.fromEntries(
+            FORM_DEFINITIONS.map((form) => [
+              form.key,
+              lists.some((list) => list.name === form.listName || list.displayName === form.listName),
+            ]),
+          );
+          const accessCodesList = lists.find(
+            (list) =>
+              list.name === env.ACCESS_CODES_LIST_NAME ||
+              list.displayName === env.ACCESS_CODES_LIST_NAME,
+          );
+          const adminsList = lists.find(
+            (list) => list.name === env.ADMINS_LIST_NAME || list.displayName === env.ADMINS_LIST_NAME,
+          );
 
           payload.graph = {
             ok: true,
@@ -58,8 +73,18 @@ export function healthRoutes(services: Services) {
             auditList: Boolean(auditList),
             quizAttemptsList: Boolean(quizAttemptsList),
             quizAnswersList: Boolean(quizAnswersList),
+            accessCodesList: Boolean(accessCodesList),
+            adminsList: Boolean(adminsList),
+            formLists,
             readyForProgress: Boolean(videoProgressList && auditList),
             readyForQuiz: Boolean(quizAttemptsList && quizAnswersList),
+            readyForForms: Object.values(formLists).every(Boolean),
+            readyForAccessCodes: Boolean(accessCodesList),
+            readyForAdminPanel:
+              Boolean(adminsList) ||
+              Boolean(env.ADMIN_BOOTSTRAP_USERNAME && env.ADMIN_BOOTSTRAP_PASSWORD),
+            emailConfigured: Boolean(env.BREVO_API_KEY && env.EMAIL_FROM_ADDRESS),
+            certificateSignatory: env.CERTIFICATE_SIGNATORY_NAME,
           };
         } catch (error) {
           payload.status = 'degraded';

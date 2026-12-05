@@ -6,6 +6,7 @@ import type {
   VideoProgress,
 } from './types';
 import { demoQuizPassed, demoQuizScore } from './demoQuiz';
+import { demoAcknowledgmentComplete, demoFormsComplete } from './demoForms';
 
 export const DEMO_YEAR = 2026;
 export const DEMO_VIDEO_URL = 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4';
@@ -188,6 +189,9 @@ export function buildDemoSnapshot(): TrainingSnapshot {
   const videosComplete = completed === DEMO_VIDEOS.length;
   const quizPassed = demoQuizPassed();
   const quizScore = demoQuizScore();
+  const formsComplete = demoFormsComplete();
+  const acknowledgmentComplete = demoAcknowledgmentComplete();
+  const allComplete = formsComplete && acknowledgmentComplete;
 
   const steps: TrainingStep[] = [
     {
@@ -211,20 +215,30 @@ export function buildDemoSnapshot(): TrainingSnapshot {
     {
       key: 'forms',
       label: 'Complete the annual health forms',
-      state: quizPassed ? 'available' : 'locked',
-      detail: quizPassed ? 'Forms unlock after the Knowledge Check' : 'Unlocks after the Knowledge Check',
+      state: formsComplete ? 'complete' : quizPassed ? 'available' : 'locked',
+      detail: formsComplete
+        ? 'All four health forms submitted'
+        : quizPassed
+          ? 'Four health forms to complete'
+          : 'Unlocks after the Knowledge Check',
     },
     {
       key: 'acknowledgment',
       label: 'Sign the annual acknowledgment',
-      state: 'locked',
-      detail: 'Unlocks after the forms',
+      state: acknowledgmentComplete ? 'complete' : formsComplete ? 'available' : 'locked',
+      detail: acknowledgmentComplete
+        ? 'Signed'
+        : formsComplete
+          ? 'Typed signature and date'
+          : 'Unlocks after the four health forms',
     },
     {
       key: 'certificate',
       label: 'Receive your certificate',
-      state: 'locked',
-      detail: 'Available after every step is complete',
+      state: allComplete ? 'available' : 'locked',
+      detail: allComplete
+        ? 'Eligible once the office issues the PDF'
+        : 'Available after every step is complete',
     },
   ];
 
@@ -237,7 +251,19 @@ export function buildDemoSnapshot(): TrainingSnapshot {
     dueDate: '2026-12-31T23:59:59.000Z',
     quizScore,
     certificateIssued: false,
+    formsComplete,
+    acknowledgmentComplete,
     steps,
-    nextAction: quizPassed ? 'forms' : videosComplete ? 'quiz' : 'videos',
+    nextAction: allComplete
+      ? 'certificate'
+      : acknowledgmentComplete
+        ? 'certificate'
+        : formsComplete
+          ? 'acknowledgment'
+          : quizPassed
+            ? 'forms'
+            : videosComplete
+              ? 'quiz'
+              : 'videos',
   };
 }

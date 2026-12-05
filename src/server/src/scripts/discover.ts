@@ -47,6 +47,10 @@ async function main(): Promise<void> {
     '2026 Quiz Attempt History',
     env.ROSTER_LIST_NAME,
     env.QUIZ_LIST_NAME,
+    env.VIDEO_PROGRESS_LIST_NAME,
+    env.AUDIT_LIST_NAME,
+    env.QUIZ_ATTEMPTS_LIST_NAME,
+    env.QUIZ_ANSWERS_LIST_NAME,
     'Keystone DCW Policy Master',
     'Keystone DCW Policy Acknowledgements',
   ];
@@ -98,7 +102,9 @@ async function main(): Promise<void> {
       name: drive.name,
       driveType: drive.driveType,
     },
-    lists: lists.map((list) => ({
+    // Keep the saved report limited to annual-training resources; the site also
+    // contains unrelated payroll, billing, and hiring data.
+    lists: lists.filter((list) => wantedLists.includes(list.name)).map((list) => ({
       id: list.id,
       name: list.name,
       displayName: list.displayName ?? null,
@@ -123,18 +129,15 @@ async function main(): Promise<void> {
     },
     employeeFolders: {
       count: folders.length,
-      sampleNames: folders.slice(0, 5).map((folder) => folder.name),
-      note: 'Folder names are included only as a small sample; full roster PII is not exported.',
+      matchedToRoster: folders.filter((folder) => folder.employeeId).length,
+      note: 'Folder names and employee identifiers are omitted from this report.',
     },
-    trackerRecords: tracker.map((record) => ({
-      employeeId: record.employeeId,
-      year: record.trainingYear,
-      status: record.trainingStatus,
-      videoCompleted: record.videoCompleted,
-      finalPassed: record.finalPassed,
-      latestCount: record.latestCount,
-      certificateIssued: record.certificateIssued,
-    })),
+    trackerStatusCounts: Object.fromEntries(
+      [...new Set(tracker.map((record) => record.trainingStatus))].map((status) => [
+        status,
+        tracker.filter((record) => record.trainingStatus === status).length,
+      ]),
+    ),
     videos,
     quiz: {
       version: questions[0]?.version ?? null,

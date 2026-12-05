@@ -9,7 +9,22 @@ import {
   evaluateAttemptState,
   gradeAnswers,
 } from '../config/quiz.js';
-import { AppError, NotFoundError } from '../lib/errors.js';
+import {
+  ACKNOWLEDGMENT_FORM_KEY,
+  FORM_DEFINITIONS,
+  HEALTH_FORM_KEYS,
+  getFormDefinition,
+  validateForm,
+  type FormAnswers,
+  type FormDefinition,
+} from '../config/forms.js';
+import {
+  isCompleteStatus,
+  type FormResponseRecord,
+  type FormStatusView,
+  type FormsSummary,
+} from '../repositories/forms.js';
+import { AppError, NotFoundError, NotProvisionedError } from '../lib/errors.js';
 import { createSessionToken } from '../auth/session.js';
 import type { RosterEmployee } from '../repositories/roster.js';
 import type { TrackerRecord } from '../repositories/tracker.js';
@@ -114,8 +129,129 @@ async function main(): Promise<void> {
   let quizAvailable = true;
   let quizAttempts: QuizAttemptRecord[] = [];
   let nextQuizItem = 1;
+  let formsAvailable = false;
+  const formResponses = new Map<string, FormResponseRecord>();
+  let nextFormItem = 1;
   const auditEvents: AuditRecordInput[] = [];
   const upsertCalls: Array<Record<string, unknown>> = [];
+
+  const formStatusOf = (record: FormResponseRecord): FormStatusView['status'] =>
+    record.status.toLowerCase() as FormStatusView['status'];
+
+  const makeFormRecord = (
+    formKey: string,
+    status: FormResponseRecord['status'],
+    answers: FormAnswers,
+  ): FormResponseRecord => {
+    const definition = getFormDefinition(formKey);
+    if (!definition) throw new Error(`Unknown form ${formKey}`);
+    const index = nextFormItem++;
+    return {
+      itemId: `form-item-${index}`,
+      recordId: `form-record-${index}`,
+      formKey,
+      employeeId: 'E001',
+      employeeName: employee.fullName,
+      trainingYear: YEAR,
+      formVersion: definition.version,
+      status,
+      submittedAt: status === 'Draft' ? null : new Date().toISOString(),
+      signatureName: typeof answers.signatureName === 'string' ? answers.signatureName : null,
+      signatureDate: typeof answers.signatureDate === 'string' ? answers.signatureDate : null,
+      pdfLink: null,
+      contentHash: null,
+      reviewFlags: [],
+      answers: status === 'Draft' ? {} : { ...answers },
+      draftAnswers: status === 'Draft' ? { ...answers } : {},
+      validatedBy: null,
+      validatedAt: null,
+      validationNotes: null,
+      rejectionReason: null,
+      supersedesRecordId: null,
+      modifiedAt: new Date().toISOString(),
+    };
+  };
+
+  const buildFormsSummary = (): FormsSummary => {
+    const statuses: Record<string, FormStatusView> = {};
+
+    for (const definition of FORM_DEFINITIONS) {
+      const record = formResponses.get(definition.key) ?? null;
+      statuses[definition.key] = {
+        key: definition.key,
+        name: definition.name,
+        shortName: definition.shortName,
+        description: definition.description,
+        sensitive: definition.sensitive,
+        version: definition.version,
+        contentStatus: definition.contentStatus,
+        provisioned: formsAvailable,
+        status: formsAvailable
+          ? record
+            ? formStatusOf(record)
+            : 'not_started'
+          : 'not_provisioned',
+        submittedAt: record?.submittedAt ?? null,
+        validatedAt: record?.validatedAt ?? null,
+        reviewFlags: record?.reviewFlags ?? [],
+        recordId: record?.recordId ?? null,
+      };
+    }
+
+    const healthComplete = HEALTH_FORM_KEYS.every((key) =>
+      isCompleteStatus(statuses[key]?.status),
+    );
+    const acknowledgmentComplete = isCompleteStatus(
+      statuses[ACKNOWLEDGMENT_FORM_KEY]?.status,
+    );
+
+    return {
+      statuses,
+      healthComplete,
+      acknowledgmentComplete,
+      allComplete: healthComplete && acknowledgmentComplete,
+      provisionedCount: Object.values(statuses).filter((status) => status.provisioned).length,
+      totalCount: FORM_DEFINITIONS.length,
+    };
+  };
+
+  const day = (offset = 0): string => {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + offset);
+    return date.toISOString().slice(0, 10);
+  };
+
+  const validFormAnswers = (definition: FormDefinition): FormAnswers => {
+    const answers: FormAnswers = {};
+    for (const field of definition.fields) {
+      if (field.key === 'signatureName') {
+        answers[field.key] = employee.fullName;
+      } else if (field.key === 'signatureDate') {
+        answers[field.key] = day();
+      } else if (field.mustEqual) {
+        answers[field.key] = field.mustEqual;
+      } else if (field.type === 'yesno') {
+        answers[field.key] = 'No';
+      } else if (field.type === 'date') {
+        answers[field.key] = day();
+      } else if (field.type === 'choice') {
+        if (definition.key === 'hep-b' && field.key === 'Q01_Status') {
+          answers[field.key] = 'I am unsure and need to speak with Keystone Home Care';
+        } else if (definition.key === 'tb-risk' && field.key === 'Q11_TestMethod') {
+          answers[field.key] = 'No prior test known';
+        } else if (definition.key === 'tb-screening' && field.key === 'Q12_TestStatus') {
+          answers[field.key] = 'No TB test currently required';
+        } else {
+          answers[field.key] = field.options?.[0]?.value ?? '';
+        }
+      } else if (field.type === 'multichoice') {
+        answers[field.key] = (field.options ?? []).map((option) => option.value);
+      } else {
+        answers[field.key] = field.required ? 'Test answer' : '';
+      }
+    }
+    return answers;
+  };
 
   const seedQuizAttempt = (overrides: Partial<QuizAttemptRecord> = {}): QuizAttemptRecord => {
     const index = nextQuizItem++;
@@ -292,6 +428,92 @@ async function main(): Promise<void> {
       },
       listAnswers: async () => [],
     },
+    forms: {
+      summary: async () => buildFormsSummary(),
+      getDetail: async (definition: FormDefinition) => {
+        const record = formResponses.get(definition.key) ?? null;
+        return {
+          form: definition,
+          provisioned: formsAvailable,
+          status: formsAvailable
+            ? record
+              ? formStatusOf(record)
+              : 'not_started'
+            : 'not_provisioned',
+          record,
+          answers: record
+            ? record.status === 'Draft'
+              ? record.draftAnswers
+              : record.answers
+            : {},
+          readOnly: Boolean(
+            record && ['Submitted', 'Validated', 'Superseded'].includes(record.status),
+          ),
+          submittedAt: record?.submittedAt ?? null,
+          validatedAt: record?.validatedAt ?? null,
+          reviewFlags: record?.reviewFlags ?? [],
+          rejectionReason: record?.rejectionReason ?? null,
+        };
+      },
+      saveDraft: async (
+        definition: FormDefinition,
+        _employeeId: string,
+        _year: number,
+        _employeeName: string,
+        answers: FormAnswers,
+      ) => {
+        if (!formsAvailable) {
+          throw new NotProvisionedError('The form response list has not been provisioned yet.');
+        }
+        const existing = formResponses.get(definition.key);
+        if (existing && (existing.status === 'Submitted' || existing.status === 'Validated')) {
+          throw new AppError(409, 'FORM_ALREADY_SUBMITTED', 'This form was already submitted.');
+        }
+        const record =
+          existing && existing.status === 'Draft'
+            ? {
+                ...existing,
+                draftAnswers: { ...answers },
+                modifiedAt: new Date().toISOString(),
+              }
+            : makeFormRecord(definition.key, 'Draft', answers);
+        formResponses.set(definition.key, record);
+        return record;
+      },
+      submit: async (
+        definition: FormDefinition,
+        _employeeId: string,
+        _year: number,
+        _employeeName: string,
+        answers: FormAnswers,
+        context: { dueDate?: string | null },
+      ) => {
+        if (!formsAvailable) {
+          throw new NotProvisionedError('The form response list has not been provisioned yet.');
+        }
+        const existing = formResponses.get(definition.key);
+        if (existing && (existing.status === 'Submitted' || existing.status === 'Validated')) {
+          return existing;
+        }
+        const validation = validateForm(definition, answers, {
+          fullName: employee.fullName,
+          employeeId: employee.employeeId,
+          dueDate: context.dueDate,
+          submittedAt: new Date(),
+          isResubmission: existing?.status === 'Rejected',
+        });
+        if (!validation.ok) {
+          throw new AppError(422, 'FORM_INVALID', 'Please correct the highlighted fields.', {
+            fields: validation.errors,
+            flags: validation.flags,
+          });
+        }
+        const record = makeFormRecord(definition.key, 'Submitted', validation.answers);
+        record.reviewFlags = validation.flags;
+        formResponses.set(definition.key, record);
+        return record;
+      },
+    },
   } as unknown as Services;
 
   const app = Fastify({ logger: false });
@@ -335,6 +557,7 @@ async function main(): Promise<void> {
     progressMap?: Record<string, VideoProgressRecord>;
     quizAvailable?: boolean;
     quiz?: QuizAttemptRecord[];
+    formsAvailable?: boolean;
   }) => {
     tracker = options.tracker ?? null;
     progressAvailable = options.progressAvailable ?? true;
@@ -342,6 +565,8 @@ async function main(): Promise<void> {
     progressMap = options.progressMap ?? {};
     quizAvailable = options.quizAvailable ?? true;
     quizAttempts = options.quiz ?? [];
+    formsAvailable = options.formsAvailable ?? false;
+    formResponses.clear();
     auditEvents.length = 0;
     upsertCalls.length = 0;
   };
@@ -395,7 +620,7 @@ async function main(): Promise<void> {
   assert.match(lockedQuizBody.reason, /videos/i);
   assert.equal(lockedQuizBody.questionCount, 11);
   assert.equal(lockedQuizBody.scoredCount, 10);
-  assert.equal(lockedQuizBody.contentStatus, 'draft-pending-approval');
+  assert.equal(lockedQuizBody.contentStatus, 'approved');
   assert.equal(
     JSON.stringify(lockedQuizBody).includes('"correct"'),
     false,
@@ -502,13 +727,22 @@ async function main(): Promise<void> {
   assert.equal(started.statusCode, 200);
   const startedBody = started.json() as {
     attempt: { id: string; status: string; attemptNumber: number };
-    questions: Array<{ id: string; choices: Array<{ key: string; text: string }> }>;
+    questions: Array<{
+      id: string;
+      scored: boolean;
+      choices: Array<{ key: string; text: string }>;
+    }>;
     answers: Record<string, string>;
   };
   assert.equal(startedBody.attempt.status, 'In Progress');
   assert.equal(startedBody.attempt.attemptNumber, 1);
   assert.equal(startedBody.questions.length, 11);
-  assert.equal(startedBody.questions.every((question) => question.choices.length >= 2), true);
+  assert.equal(
+    startedBody.questions.every(
+      (question) => question.choices.length >= (question.scored ? 2 : 1),
+    ),
+    true,
+  );
   assert.equal(
     JSON.stringify(startedBody).includes('"correct"'),
     false,
@@ -735,6 +969,269 @@ async function main(): Promise<void> {
   const certificateBody = certificate.json() as { eligible: boolean; issued: boolean };
   assert.equal(certificateBody.eligible, true);
   assert.equal(certificateBody.issued, true);
+
+  // ---- Annual forms engine ----
+  const passedAttempt = seedQuizAttempt({
+    passed: true,
+    score: 100,
+    submittedAt: new Date().toISOString(),
+  });
+  reset({
+    progressMap: Object.fromEntries(
+      videos.map((video) => [video.key, progressRecord(video.key, 100, true)]),
+    ),
+    quiz: [passedAttempt],
+    formsAvailable: true,
+  });
+
+  const formsList = await get('/api/v1/forms');
+  assert.equal(formsList.statusCode, 200);
+  const formsListBody = formsList.json() as {
+    forms: Array<{ key: string; status: string; provisioned: boolean; fields: unknown[] }>;
+    unlocked: boolean;
+    quizPassed: boolean;
+    allComplete: boolean;
+    provisionedCount: number;
+    totalCount: number;
+  };
+  assert.equal(formsListBody.forms.length, 5);
+  assert.equal(formsListBody.unlocked, true);
+  assert.equal(formsListBody.quizPassed, true);
+  assert.equal(formsListBody.allComplete, false);
+  assert.equal(formsListBody.provisionedCount, 5);
+  assert.equal(formsListBody.totalCount, 5);
+  assert.equal(
+    formsListBody.forms.every((form) => form.status === 'not_started'),
+    true,
+  );
+  assert.equal(formsListBody.forms.every((form) => form.provisioned), true);
+  assert.ok(formsListBody.forms.every((form) => form.fields.length > 0));
+
+  const tbForm = getFormDefinition('tb-screening')!;
+  const tbDetail = await get('/api/v1/forms/tb-screening');
+  assert.equal(tbDetail.statusCode, 200);
+  const tbDetailBody = tbDetail.json() as {
+    status: string;
+    provisioned: boolean;
+    unlocked: boolean;
+    readOnly: boolean;
+    answers: Record<string, unknown>;
+  };
+  assert.equal(tbDetailBody.status, 'not_started');
+  assert.equal(tbDetailBody.provisioned, true);
+  assert.equal(tbDetailBody.unlocked, true);
+  assert.equal(tbDetailBody.readOnly, false);
+  assert.deepEqual(tbDetailBody.answers, {});
+
+  const draft = await app.inject({
+    method: 'PATCH',
+    url: '/api/v1/forms/tb-screening/draft',
+    payload: { answers: { Q01_Cough3Weeks: 'No' } },
+    cookies,
+  });
+  assert.equal(draft.statusCode, 200);
+  assert.equal((draft.json() as { saved: boolean }).saved, true);
+
+  const drafted = await get('/api/v1/forms/tb-screening');
+  const draftedBody = drafted.json() as { status: string; answers: Record<string, unknown> };
+  assert.equal(draftedBody.status, 'draft');
+  assert.equal(draftedBody.answers.Q01_Cough3Weeks, 'No');
+
+  const invalidForm = await post('/api/v1/forms/tb-screening/submit', {
+    answers: { Q01_Cough3Weeks: 'No' },
+  });
+  assert.equal(invalidForm.statusCode, 422);
+  const invalidFormBody = invalidForm.json() as {
+    error: { code: string; details: { fields: Record<string, string> } };
+  };
+  assert.equal(invalidFormBody.error.code, 'FORM_INVALID');
+  assert.ok(Object.keys(invalidFormBody.error.details.fields).length > 0);
+
+  const submittedTb = await post('/api/v1/forms/tb-screening/submit', {
+    answers: validFormAnswers(tbForm),
+  });
+  assert.equal(submittedTb.statusCode, 200);
+  const submittedTbBody = submittedTb.json() as {
+    record: { recordId: string; status: string };
+    status: string;
+    healthComplete: boolean;
+    allComplete: boolean;
+  };
+  assert.equal(submittedTbBody.record.status, 'Submitted');
+  assert.equal(submittedTbBody.status, 'submitted');
+  assert.equal(submittedTbBody.healthComplete, false);
+  assert.equal(submittedTbBody.allComplete, false);
+
+  const afterTb = await get('/api/v1/forms');
+  const afterTbBody = afterTb.json() as {
+    forms: Array<{ key: string; status: string }>;
+    healthComplete: boolean;
+  };
+  assert.equal(
+    afterTbBody.forms.find((form) => form.key === 'tb-screening')?.status,
+    'submitted',
+  );
+  assert.equal(afterTbBody.healthComplete, false);
+
+  const earlyAck = await post('/api/v1/forms/acknowledgment/submit', {
+    answers: validFormAnswers(getFormDefinition('acknowledgment')!),
+  });
+  assert.equal(earlyAck.statusCode, 409);
+  assert.equal(
+    (earlyAck.json() as { error: { code: string } }).error.code,
+    'ACKNOWLEDGMENT_LOCKED',
+  );
+
+  for (const key of ['tb-risk', 'health-statement', 'hep-b']) {
+    const definition = getFormDefinition(key)!;
+    const response = await post(`/api/v1/forms/${key}/submit`, {
+      answers: validFormAnswers(definition),
+    });
+    assert.equal(response.statusCode, 200, `${key} submits`);
+  }
+
+  const afterHealth = await get('/api/v1/forms');
+  const afterHealthBody = afterHealth.json() as {
+    healthComplete: boolean;
+    acknowledgmentComplete: boolean;
+    allComplete: boolean;
+  };
+  assert.equal(afterHealthBody.healthComplete, true);
+  assert.equal(afterHealthBody.acknowledgmentComplete, false);
+  assert.equal(afterHealthBody.allComplete, false);
+
+  const submittedAck = await post('/api/v1/forms/acknowledgment/submit', {
+    answers: validFormAnswers(getFormDefinition('acknowledgment')!),
+  });
+  assert.equal(submittedAck.statusCode, 200);
+  const submittedAckBody = submittedAck.json() as {
+    status: string;
+    healthComplete: boolean;
+    acknowledgmentComplete: boolean;
+    allComplete: boolean;
+  };
+  assert.equal(submittedAckBody.status, 'submitted');
+  assert.equal(submittedAckBody.healthComplete, true);
+  assert.equal(submittedAckBody.acknowledgmentComplete, true);
+  assert.equal(submittedAckBody.allComplete, true);
+
+  const formsTraining = await get('/api/v1/training/current');
+  const formsTrainingBody = formsTraining.json() as {
+    steps: Array<{ key: string; state: string }>;
+    formsComplete: boolean;
+    acknowledgmentComplete: boolean;
+  };
+  assert.equal(formsTrainingBody.formsComplete, true);
+  assert.equal(formsTrainingBody.acknowledgmentComplete, true);
+  assert.equal(
+    formsTrainingBody.steps.find((step) => step.key === 'forms')?.state,
+    'complete',
+  );
+  assert.equal(
+    formsTrainingBody.steps.find((step) => step.key === 'acknowledgment')?.state,
+    'complete',
+  );
+  assert.equal(
+    formsTrainingBody.steps.find((step) => step.key === 'certificate')?.state,
+    'available',
+  );
+
+  const formsCertificate = await get('/api/v1/certificate');
+  const formsCertificateBody = formsCertificate.json() as {
+    eligible: boolean;
+    issued: boolean;
+    gates: Array<{ key: string; met: boolean }>;
+  };
+  assert.equal(formsCertificateBody.eligible, true);
+  assert.equal(
+    formsCertificateBody.issued,
+    true,
+    'an eligible employee can download the self-approved certificate',
+  );
+  for (const key of ['tb-screening', 'tb-risk', 'health-statement', 'hep-b', 'acknowledgment']) {
+    assert.equal(
+      formsCertificateBody.gates.find((gate) => gate.key === key)?.met,
+      true,
+      `${key} gate is met`,
+    );
+  }
+
+  // Submitted forms are immutable and repeated submits are idempotent.
+  const resubmittedTb = await post('/api/v1/forms/tb-screening/submit', {
+    answers: validFormAnswers(tbForm),
+  });
+  assert.equal(resubmittedTb.statusCode, 200);
+  assert.equal(
+    (resubmittedTb.json() as { record: { recordId: string } }).record.recordId,
+    submittedTbBody.record.recordId,
+  );
+  const submittedDraft = await app.inject({
+    method: 'PATCH',
+    url: '/api/v1/forms/tb-screening/draft',
+    payload: { answers: validFormAnswers(tbForm) },
+    cookies,
+  });
+  assert.equal(submittedDraft.statusCode, 409);
+  assert.equal(
+    (submittedDraft.json() as { error: { code: string } }).error.code,
+    'FORM_ALREADY_SUBMITTED',
+  );
+
+  const missingForm = await get('/api/v1/forms/does-not-exist');
+  assert.equal(missingForm.statusCode, 404);
+
+  // Forms stay locked until the Knowledge Check is passed.
+  reset({
+    progressMap: Object.fromEntries(
+      videos.map((video) => [video.key, progressRecord(video.key, 100, true)]),
+    ),
+    quiz: [],
+    formsAvailable: true,
+  });
+  const lockedForms = await get('/api/v1/forms');
+  assert.equal((lockedForms.json() as { unlocked: boolean }).unlocked, false);
+  const lockedDraft = await app.inject({
+    method: 'PATCH',
+    url: '/api/v1/forms/tb-screening/draft',
+    payload: { answers: { Q01_Cough3Weeks: 'No' } },
+    cookies,
+  });
+  assert.equal(lockedDraft.statusCode, 409);
+  assert.equal(
+    (lockedDraft.json() as { error: { code: string } }).error.code,
+    'FORMS_LOCKED',
+  );
+
+  // Missing form lists degrade to not_provisioned and never crash training.
+  reset({
+    progressMap: Object.fromEntries(
+      videos.map((video) => [video.key, progressRecord(video.key, 100, true)]),
+    ),
+    quiz: [seedQuizAttempt({ passed: true, score: 100 })],
+    formsAvailable: false,
+  });
+  const unprovisionedForms = await get('/api/v1/forms');
+  assert.equal(unprovisionedForms.statusCode, 200);
+  const unprovisionedBody = unprovisionedForms.json() as {
+    forms: Array<{ status: string; provisioned: boolean }>;
+    provisionedCount: number;
+    note: string;
+  };
+  assert.equal(
+    unprovisionedBody.forms.every((form) => form.status === 'not_provisioned'),
+    true,
+  );
+  assert.equal(unprovisionedBody.forms.every((form) => !form.provisioned), true);
+  assert.equal(unprovisionedBody.provisionedCount, 0);
+  assert.match(unprovisionedBody.note, /not been created/i);
+  const unprovisionedSubmit = await post('/api/v1/forms/tb-screening/submit', {
+    answers: validFormAnswers(getFormDefinition('tb-screening')!),
+  });
+  assert.equal(unprovisionedSubmit.statusCode, 409);
+  assert.equal(
+    (unprovisionedSubmit.json() as { error: { code: string } }).error.code,
+    'NOT_PROVISIONED',
+  );
 
   // Graceful fallback when the two new lists are absent.
   reset({ progressAvailable: false, progressWritable: false });

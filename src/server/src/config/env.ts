@@ -56,6 +56,8 @@ const schema = z.object({
   QUIZ_ANSWERS_LIST_NAME: optionalString('AT Quiz Answers'),
   VIDEO_PROGRESS_LIST_NAME: optionalString('AT Video Progress'),
   AUDIT_LIST_NAME: optionalString('AT Audit'),
+  ACCESS_CODES_LIST_NAME: optionalString('AT Access Codes'),
+  ADMINS_LIST_NAME: optionalString('AT Admins'),
   VIDEO_FOLDER_PATH: optionalString('Annual Training Videos'),
   EMPLOYEE_FOLDER_ROOT: optionalString('Keystone Employees/Active Employees'),
 
@@ -65,11 +67,40 @@ const schema = z.object({
   ),
   SESSION_COOKIE_NAME: optionalString('ks_session'),
   SESSION_TTL_HOURS: optionalNumber(8),
+  ADMIN_SESSION_COOKIE_NAME: optionalString('ks_admin'),
+  ADMIN_SESSION_TTL_HOURS: optionalNumber(8),
+  ADMIN_BOOTSTRAP_USERNAME: z.preprocess(
+    (value) => (value === undefined || value === null || value === '' ? undefined : value),
+    z.string().trim().min(3).max(80).optional(),
+  ),
+  ADMIN_BOOTSTRAP_PASSWORD: z.preprocess(
+    (value) => (value === undefined || value === null || value === '' ? undefined : value),
+    z.string().min(10).max(200).optional(),
+  ),
+  ADMIN_BOOTSTRAP_NAME: optionalString('Keystone Administrator'),
   ALLOWED_ORIGIN: optionalString('http://localhost:5173'),
+  APP_BASE_URL: optionalString('http://localhost:5173'),
+
+  BREVO_API_KEY: z.preprocess(
+    (value) => (value === undefined || value === null || value === '' ? undefined : value),
+    z.string().min(10).optional(),
+  ),
+  EMAIL_FROM_ADDRESS: z.preprocess(
+    (value) => (value === undefined || value === null || value === '' ? undefined : value),
+    z.string().email().optional(),
+  ),
+  EMAIL_FROM_NAME: optionalString('Keystone Home Care Training'),
+  EMAIL_REPLY_TO: z.preprocess(
+    (value) => (value === undefined || value === null || value === '' ? undefined : value),
+    z.string().email().optional(),
+  ),
+  CERTIFICATE_SIGNATORY_NAME: optionalString('Keystone Home Care'),
+  CERTIFICATE_SIGNATORY_TITLE: optionalString('Training Administrator'),
+  CERTIFICATE_TEMPLATE_VERSION: optionalString('annual-2026-v1'),
 
   REQUIRE_ACCESS_CODE: booleanFromEnv(true),
   ALLOW_NAME_ONLY_LOGIN: booleanFromEnv(false),
-  ALLOW_INSECURE_ADMIN: booleanFromEnv(true),
+  ALLOW_INSECURE_ADMIN: booleanFromEnv(false),
 });
 
 const parsed = schema.safeParse(process.env);

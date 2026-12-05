@@ -1,5 +1,6 @@
 import { createServices, type Services } from '../services.js';
 import { env } from '../config/env.js';
+import { FORM_DEFINITIONS } from '../config/forms.js';
 
 function line(label: string, value: unknown): void {
   console.log(`${label.padEnd(28)} ${String(value)}`);
@@ -89,6 +90,37 @@ async function main(): Promise<void> {
   if (quizAnswersList) {
     line('Quiz answer rows', await countListItems(services, quizAnswersList.id));
   }
+
+  for (const form of FORM_DEFINITIONS) {
+    const list = await services.site.findListByName(form.listName);
+    line(
+      `Form: ${form.shortName}`,
+      list ? `${list.name} (${list.id})` : 'not provisioned',
+    );
+    if (list) {
+      line('  response rows', await countListItems(services, list.id));
+    }
+  }
+
+  const accessCodesList = await services.site.findListByName(env.ACCESS_CODES_LIST_NAME);
+  line(
+    'Access codes list',
+    accessCodesList ? `${accessCodesList.name} (${accessCodesList.id})` : 'not provisioned',
+  );
+  if (accessCodesList) {
+    line('Access code rows', await countListItems(services, accessCodesList.id));
+  }
+
+  const adminsList = await services.site.findListByName(env.ADMINS_LIST_NAME);
+  line('Admins list', adminsList ? `${adminsList.name} (${adminsList.id})` : 'not provisioned');
+  if (adminsList) {
+    line('Admin rows', await countListItems(services, adminsList.id));
+  }
+
+  line(
+    'Email (Brevo)',
+    services.email.configured ? 'configured' : 'not configured',
+  );
 
   const sample = employees.find((employee) => employee.folderId);
   if (!sample) throw new Error('No roster employee matched an employee folder.');

@@ -29,6 +29,8 @@ export interface TrainingSnapshot {
   dueDate: string | null;
   quizScore: number | null;
   certificateIssued: boolean;
+  formsComplete?: boolean;
+  acknowledgmentComplete?: boolean;
   steps: TrainingStep[];
   nextAction: string;
 }
@@ -90,13 +92,125 @@ export interface VideoLibrary {
   totalCount: number;
 }
 
-export interface FormDefinition {
+export type FormFieldType =
+  | 'yesno'
+  | 'date'
+  | 'text'
+  | 'textarea'
+  | 'choice'
+  | 'multichoice'
+  | 'signature';
+
+export interface FormFieldOption {
+  value: string;
+  label: string;
+}
+
+export type FormCondition =
+  | { field: string; equals?: string; notEquals?: string; in?: string[] }
+  | { anyOf: FormCondition[] }
+  | { allOf: FormCondition[] };
+
+export interface FormFieldDefinition {
+  key: string;
+  label: string;
+  type: FormFieldType;
+  required: boolean;
+  options: FormFieldOption[];
+  requiredWhen?: FormCondition;
+  visibleWhen?: FormCondition;
+  help?: string;
+  maxLength?: number;
+  requireAll?: boolean;
+  mustEqual?: string;
+}
+
+export type FormStatus =
+  | 'not_provisioned'
+  | 'not_started'
+  | 'draft'
+  | 'submitted'
+  | 'validated'
+  | 'rejected'
+  | 'superseded';
+
+export type FormAnswers = Record<string, string | string[]>;
+
+export interface FormTemplate {
   key: string;
   name: string;
   shortName: string;
   description: string;
   sensitive: boolean;
-  status: string;
+  version: string;
+  contentStatus: 'draft-pending-approval' | 'approved';
+  fields: FormFieldDefinition[];
+}
+
+export interface FormDefinition extends FormTemplate {
+  status: FormStatus;
+  provisioned: boolean;
+  submittedAt: string | null;
+  validatedAt: string | null;
+  reviewFlags: string[];
+}
+
+export interface FormRecord {
+  recordId: string;
+  formKey: string;
+  status: 'Draft' | 'Submitted' | 'Validated' | 'Rejected' | 'Superseded';
+  submittedAt: string | null;
+  validatedAt: string | null;
+  signatureName: string | null;
+  signatureDate: string | null;
+  pdfLink: string | null;
+  reviewFlags: string[];
+  rejectionReason: string | null;
+  contentHash: string | null;
+}
+
+export interface FormsResponse {
+  forms: FormDefinition[];
+  unlocked: boolean;
+  quizPassed: boolean;
+  healthComplete: boolean;
+  acknowledgmentComplete: boolean;
+  allComplete: boolean;
+  provisionedCount: number;
+  totalCount: number;
+  contentStatus: 'draft-pending-approval' | 'approved';
+  note: string;
+}
+
+export interface FormDetailResponse {
+  form: FormTemplate;
+  status: FormStatus;
+  provisioned: boolean;
+  unlocked: boolean;
+  quizPassed: boolean;
+  readOnly: boolean;
+  answers: FormAnswers;
+  record: FormRecord | null;
+  reviewFlags: string[];
+  rejectionReason: string | null;
+  healthComplete: boolean;
+  acknowledgmentComplete: boolean;
+  note: string | null;
+}
+
+export interface FormDraftResult {
+  saved: boolean;
+  savedAt: string;
+  status: 'draft';
+  recordId: string;
+}
+
+export interface FormSubmitResult {
+  record: FormRecord;
+  status: FormStatus;
+  healthComplete: boolean;
+  acknowledgmentComplete: boolean;
+  allComplete: boolean;
 }
 
 export interface CertificateGate {
@@ -109,6 +223,8 @@ export interface CertificateState {
   eligible: boolean;
   issued: boolean;
   certificateLink: string | null;
+  generationAvailable?: boolean;
+  generationNote?: string;
   gates: CertificateGate[];
 }
 
@@ -205,6 +321,13 @@ export interface AdminDashboard {
   unmatchedFolderCount: number;
   missingEmailCount: number;
   missingRosterCodeCount: number;
+  accessCodeCount?: number;
+  missingAccessCodeCount?: number;
+  formResponseCount?: number;
+  pendingFormReviewCount?: number;
+  accessCodesProvisioned?: boolean;
+  formsProvisioned?: boolean;
+  emailConfigured?: boolean;
   trackerCount: number;
   completeCount: number;
   overdueCount: number;
@@ -216,6 +339,58 @@ export interface AdminDashboard {
 export interface AdminEmployee extends Employee {
   folderMatched: boolean;
   codeSource: string | null;
+  accessCodeStatus?: string | null;
+  accessCodeIssuedAt?: string | null;
+  accessCodeEmailSentAt?: string | null;
+}
+
+export type AdminRole = 'Training Admin' | 'Supervisor' | 'IT Admin';
+
+export interface AdminSessionUser {
+  username: string;
+  displayName: string;
+  role: AdminRole;
+  bootstrap: boolean;
+}
+
+export interface AdminAccount {
+  username: string;
+  displayName: string;
+  email: string | null;
+  role: AdminRole;
+  active: boolean;
+  lastLoginAt: string | null;
+  bootstrap: boolean;
+}
+
+export interface AdminFormRecord {
+  itemId: string;
+  recordId: string;
+  formKey: string;
+  formName: string;
+  employeeId: string;
+  employeeName: string;
+  status: 'Draft' | 'Submitted' | 'Validated' | 'Rejected' | 'Superseded';
+  submittedAt: string | null;
+  validatedAt: string | null;
+  reviewFlags: string[];
+  rejectionReason: string | null;
+  contentHash: string | null;
+}
+
+export interface AccessCodeRecord {
+  itemId: string;
+  employeeId: string;
+  employeeName: string;
+  email: string | null;
+  trainingYear: number;
+  code: string;
+  status: 'Active' | 'Revoked' | 'Used';
+  issuedAt: string | null;
+  issuedBy: string | null;
+  lastUsedAt: string | null;
+  emailSentAt: string | null;
+  notes: string | null;
 }
 
 export interface ReadinessReport {

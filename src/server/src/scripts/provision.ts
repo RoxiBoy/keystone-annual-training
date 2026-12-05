@@ -71,7 +71,9 @@ async function ensureList(services: Services, definition: TrainingListDefinition
 async function main(): Promise<void> {
   console.log(`Keystone training list provisioning — ${apply ? 'APPLY' : 'DRY RUN'}`);
   console.log(`Site: ${env.SITE_URL}`);
-  console.log('Only the two training-app lists below are touched. Existing lists, columns, and rows are never modified.');
+  console.log(
+    'Only the training-app lists below are touched. Existing lists, columns, and rows are never modified.',
+  );
   console.log('');
 
   const services = createServices();

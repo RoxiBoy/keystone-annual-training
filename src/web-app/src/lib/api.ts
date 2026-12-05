@@ -1,9 +1,17 @@
 import type {
+  AccessCodeRecord,
+  AdminAccount,
   AdminDashboard,
   AdminEmployee,
+  AdminFormRecord,
+  AdminSessionUser,
   CertificateState,
   Employee,
-  FormDefinition,
+  FormAnswers,
+  FormDetailResponse,
+  FormDraftResult,
+  FormsResponse,
+  FormSubmitResult,
   PlaybackGrant,
   QuizAnswers,
   QuizAttemptDetail,
@@ -98,6 +106,56 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      credentials: 'include',
+      ...init,
+      headers: {
+        Accept: 'application/pdf',
+        ...(init.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new ApiError(
+      'The training server could not be reached. Check that the API is running.',
+      0,
+      'NETWORK_ERROR',
+    );
+  }
+
+  if (!response.ok) {
+    const text = await response.text();
+    let envelope: ErrorEnvelope = {};
+    try {
+      envelope = JSON.parse(text) as ErrorEnvelope;
+    } catch {
+      envelope = {};
+    }
+    throw new ApiError(
+      envelope.error?.message ?? `Request failed with status ${response.status}.`,
+      response.status,
+      envelope.error?.code ?? 'API_ERROR',
+      envelope.error?.details,
+      envelope.error?.fields,
+    );
+  }
+
+  return response.blob();
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}
+
 export interface LoginInput {
   employeeId: string;
   lastName: string;
@@ -152,9 +210,39 @@ export const api = {
       body: JSON.stringify({ answers }),
     }),
 
-  forms: () => request<{ forms: FormDefinition[]; note: string }>('/forms'),
+  forms: () => request<FormsResponse>('/forms'),
+
+  form: (key: string) =>
+    request<FormDetailResponse>(`/forms/${encodeURIComponent(key)}`),
+
+  saveFormDraft: (key: string, answers: FormAnswers) =>
+    request<FormDraftResult>(`/forms/${encodeURIComponent(key)}/draft`, {
+      method: 'PATCH',
+      body: JSON.stringify({ answers }),
+    }),
+
+  submitForm: (key: string, answers: FormAnswers) =>
+    request<FormSubmitResult>(`/forms/${encodeURIComponent(key)}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ answers }),
+    }),
 
   certificate: () => request<CertificateState>('/certificate'),
+
+  downloadCertificate: async (filename = 'keystone-annual-training-certificate.pdf') => {
+    const blob = await requestBlob('/certificate/pdf');
+    downloadBlob(blob, filename);
+  },
+
+  adminLogin: (username: string, password: string) =>
+    request<{ admin: AdminAccount }>('/admin/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  adminLogout: () => request<{ ok: boolean }>('/admin/auth/logout', { method: 'POST' }),
+
+  adminMe: () => request<{ admin: AdminSessionUser }>('/admin/auth/me'),
 
   adminDashboard: () => request<AdminDashboard>('/admin/dashboard'),
 
@@ -168,4 +256,92 @@ export const api = {
 
   adminQuiz: () =>
     request<{ questions: QuizQuestion[]; note: string; version: string | null }>('/admin/quiz/questions'),
+
+  adminForms: () =>
+    request<{ records: AdminFormRecord[]; year: number; note: string }>('/admin/forms'),
+
+  adminReviewForm: (
+    employeeId: string,
+    formKey: string,
+    action: 'validate' | 'reject',
+    notes?: string,
+  ) =>
+    request<{ record: AdminFormRecord; emailSent: boolean }>(
+      `/admin/forms/${encodeURIComponent(employeeId)}/${encodeURIComponent(formKey)}/review`,
+      { method: 'POST', body: JSON.stringify({ action, notes }) },
+    ),
+
+  adminAccessCodes: () =>
+    request<{ codes: AccessCodeRecord[]; year: number }>('/admin/access-codes'),
+
+  adminGenerateAccessCodes: (employeeIds?: string[], regenerate = false) =>
+    request<{ created: number; updated: number; skipped: number; codes: AccessCodeRecord[] }>(
+      '/admin/access-codes/generate',
+      { method: 'POST', body: JSON.stringify({ employeeIds, regenerate }) },
+    ),
+
+  adminRevokeAccessCode: (employeeId: string) =>
+    request<{ revoked: boolean }>('/admin/access-codes/revoke', {
+      method: 'POST',
+      body: JSON.stringify({ employeeId }),
+    }),
+
+  adminEmailAccessCodes: (employeeIds?: string[]) =>
+    request<{ sent: number; skipped: number; failed: number; total: number }>(
+      '/admin/access-codes/email',
+      { method: 'POST', body: JSON.stringify({ employeeIds }) },
+    ),
+
+  adminTestEmail: (to: string) =>
+    request<{ sent: boolean; messageId: string | null; to: string }>('/admin/email/test', {
+      method: 'POST',
+      body: JSON.stringify({ to }),
+    }),
+
+  adminSendAssignments: (employeeIds?: string[]) =>
+    request<{ sent: number; skipped: number; failed: number; total: number }>(
+      '/admin/email/assignments',
+      { method: 'POST', body: JSON.stringify({ employeeIds }) },
+    ),
+
+  adminSendReminders: (employeeIds?: string[]) =>
+    request<{ sent: number; skipped: number; failed: number; total: number }>(
+      '/admin/email/reminders',
+      { method: 'POST', body: JSON.stringify({ employeeIds }) },
+    ),
+
+  adminDownloadCertificate: async (employeeId: string) => {
+    const blob = await requestBlob(
+      `/admin/certificates/${encodeURIComponent(employeeId)}/pdf`,
+    );
+    downloadBlob(blob, `keystone-certificate-${employeeId}.pdf`);
+  },
+
+  adminAdmins: () =>
+    request<{ admins: AdminAccount[]; provisioned: boolean; note?: string }>('/admin/admins'),
+
+  adminCreateAdmin: (input: {
+    username: string;
+    password: string;
+    displayName: string;
+    email?: string;
+    role: 'Training Admin' | 'Supervisor' | 'IT Admin';
+    notes?: string;
+  }) => request<{ admin: AdminAccount }>('/admin/admins', { method: 'POST', body: JSON.stringify(input) }),
+
+  adminUpdateAdmin: (
+    username: string,
+    changes: {
+      displayName?: string;
+      email?: string | null;
+      role?: 'Training Admin' | 'Supervisor' | 'IT Admin';
+      active?: boolean;
+      password?: string;
+      notes?: string | null;
+    },
+  ) =>
+    request<{ admin: AdminAccount }>(`/admin/admins/${encodeURIComponent(username)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(changes),
+    }),
 };

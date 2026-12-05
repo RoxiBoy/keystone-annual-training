@@ -1,7 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { currentUser, requireSession } from '../auth/guard.js';
-import { FORM_DEFINITIONS } from '../config/constants.js';
+import { env } from '../config/env.js';
+import {
+  ACKNOWLEDGMENT_FORM_KEY,
+  FORM_DEFINITIONS,
+  HEALTH_FORM_KEYS,
+  getFormDefinition,
+  type FormAnswers,
+} from '../config/forms.js';
 import {
   QUIZ_SETTINGS,
   QUIZ_SCORED_QUESTION_COUNT,
@@ -13,10 +20,17 @@ import {
 } from '../config/quiz.js';
 import { AppError, NotProvisionedError, NotFoundError } from '../lib/errors.js';
 import { toPublicEmployee } from '../repositories/roster.js';
+import {
+  isCompleteStatus,
+  toPublicFormDefinition,
+  toPublicFormRecord,
+  type FormsSummary,
+} from '../repositories/forms.js';
 import type { TrackerRecord } from '../repositories/tracker.js';
 import type { VideoProgressRecord } from '../repositories/video-progress.js';
 import type { QuizAttemptRecord } from '../repositories/quiz-attempts.js';
 import type { Services } from '../services.js';
+import { buildCertificatePdf, certificateIdFor } from '../services/certificate.js';
 
 type StepState = 'complete' | 'in_progress' | 'available' | 'locked' | 'not_started';
 
@@ -53,6 +67,22 @@ const answerMapSchema = z
 
 const saveAnswersSchema = z.object({ answers: answerMapSchema });
 const submitSchema = z.object({ answers: answerMapSchema.optional() });
+
+const formKeySchema = z.object({
+  key: z.string().trim().min(1).max(64),
+});
+
+const formAnswerSchema = z
+  .record(
+    z.string().trim().min(1).max(64),
+    z.union([z.string().max(4000), z.array(z.string().max(200)).max(20)]),
+  )
+  .refine((answers) => Object.keys(answers).length <= 200, {
+    message: 'Too many answers were submitted.',
+  });
+
+const saveFormSchema = z.object({ answers: formAnswerSchema });
+const submitFormSchema = z.object({ answers: formAnswerSchema });
 
 interface ProgressSnapshot {
   available: boolean;
@@ -117,18 +147,104 @@ async function loadVideoCompletion(services: Services, employeeId: string, year:
   return { record, videos, progress, complete };
 }
 
+interface FormCompletion {
+  healthComplete: boolean;
+  acknowledgmentComplete: boolean;
+  healthCompletedCount: number;
+  perForm: Record<string, boolean>;
+}
+
+/**
+ * Form responses are authoritative once a form list exists. Missing lists fall
+ * back to the tracker so existing records keep working during provisioning.
+ */
+function deriveFormCompletion(
+  summary: FormsSummary,
+  record: TrackerRecord | null,
+): FormCompletion {
+  const trackerHealth: Record<string, boolean> = {
+    'tb-screening': record?.tbScreeningCompleted ?? false,
+    'tb-risk': record?.baselineTbRiskAssessmentComplete ?? false,
+    'health-statement': record?.healthStatementCompleted ?? false,
+    'hep-b': record?.hepBFormCompleted ?? false,
+  };
+  const provisionedHealth = HEALTH_FORM_KEYS.filter(
+    (key) => summary.statuses[key]?.provisioned,
+  );
+  const perForm: Record<string, boolean> = {};
+
+  for (const key of HEALTH_FORM_KEYS) {
+    const status = summary.statuses[key];
+    perForm[key] = status?.provisioned
+      ? isCompleteStatus(status.status)
+      : trackerHealth[key] ?? false;
+  }
+
+  const healthComplete =
+    provisionedHealth.length === 0
+      ? (record?.formsSigned ?? false)
+      : HEALTH_FORM_KEYS.every((key) => perForm[key]);
+
+  const acknowledgmentStatus = summary.statuses[ACKNOWLEDGMENT_FORM_KEY];
+  const acknowledgmentComplete = acknowledgmentStatus?.provisioned
+    ? isCompleteStatus(acknowledgmentStatus.status)
+    : (record?.acknowledgementSigned ?? false);
+
+  perForm[ACKNOWLEDGMENT_FORM_KEY] = acknowledgmentComplete;
+  const healthCompletedCount = HEALTH_FORM_KEYS.filter((key) => perForm[key]).length;
+
+  return { healthComplete, acknowledgmentComplete, healthCompletedCount, perForm };
+}
+
+function buildCertificateGates(input: {
+  videosComplete: boolean;
+  quizPassed: boolean;
+  formCompletion: FormCompletion;
+}) {
+  return [
+    { key: 'videos', label: 'Required videos complete', met: input.videosComplete },
+    { key: 'quiz', label: 'Knowledge Check passed', met: input.quizPassed },
+    {
+      key: 'tb-screening',
+      label: 'TB Screening received',
+      met: input.formCompletion.perForm['tb-screening'] ?? false,
+    },
+    {
+      key: 'tb-risk',
+      label: 'TB Risk Assessment received',
+      met: input.formCompletion.perForm['tb-risk'] ?? false,
+    },
+    {
+      key: 'health-statement',
+      label: 'Health Statement received',
+      met: input.formCompletion.perForm['health-statement'] ?? false,
+    },
+    {
+      key: 'hep-b',
+      label: 'Hepatitis B Acknowledgment received',
+      met: input.formCompletion.perForm['hep-b'] ?? false,
+    },
+    {
+      key: 'acknowledgment',
+      label: 'Annual acknowledgment signed',
+      met: input.formCompletion.perForm[ACKNOWLEDGMENT_FORM_KEY] ?? false,
+    },
+  ];
+}
+
 function deriveSteps(
   record: TrackerRecord | null,
   progress: ProgressSnapshot,
   videoStarted: boolean,
   quiz: { passed: boolean; score: number | null },
+  forms: FormCompletion,
 ): TrainingStep[] {
   const videosComplete =
     (record?.videoCompleted ?? false) ||
     (progress.totalCount > 0 && progress.completedCount >= progress.totalCount);
   const quizPassed = quiz.passed || (record?.finalPassed ?? false);
-  const formsSigned = record?.formsSigned ?? false;
-  const acknowledgmentSigned = record?.acknowledgementSigned ?? false;
+  const formsSigned = forms.healthComplete;
+  const acknowledgmentSigned = forms.acknowledgmentComplete;
   const certificateIssued = record?.certificateIssued ?? false;
   const started = videoStarted || Boolean(record && record.trainingStatus !== 'Assigned');
 
@@ -155,7 +271,9 @@ function deriveSteps(
       key: 'forms',
       label: 'Complete the annual health forms',
       state: formsSigned ? 'complete' : quizPassed ? 'available' : 'locked',
-      detail: formsSigned ? 'All forms received' : '4 health forms',
+      detail: formsSigned
+        ? 'All forms received'
+        : `${forms.healthCompletedCount} of ${HEALTH_FORM_KEYS.length} health forms complete`,
     },
     {
       key: 'acknowledgment',
@@ -167,7 +285,7 @@ function deriveSteps(
       key: 'certificate',
       label: 'Receive your certificate',
       state: certificateIssued ? 'complete' : acknowledgmentSigned ? 'available' : 'locked',
-      detail: certificateIssued ? 'Saved to your employee folder' : 'Available after every step is complete',
+      detail: certificateIssued ? 'Ready to download or print' : 'Available after every step is complete',
     },
   ];
 }
@@ -232,6 +350,43 @@ function ensureOpenAttempt(attempt: QuizAttemptRecord): void {
   }
 }
 
+async function ensureFormsUnlocked(
+  services: Services,
+  employeeId: string,
+  year: number,
+): Promise<void> {
+  const quiz = await loadQuiz(services, employeeId, year);
+  if (!quiz.available || !quiz.state?.passed) {
+    throw new AppError(
+      409,
+      'FORMS_LOCKED',
+      'Pass the Knowledge Check before completing the annual forms.',
+    );
+  }
+}
+
+async function ensureAcknowledgmentUnlocked(
+  services: Services,
+  employeeId: string,
+  year: number,
+  formKey: string,
+): Promise<void> {
+  if (formKey !== ACKNOWLEDGMENT_FORM_KEY) return;
+
+  const [summary, record] = await Promise.all([
+    services.forms.summary(employeeId, year),
+    services.tracker.find(employeeId, year),
+  ]);
+  const completion = deriveFormCompletion(summary, record);
+  if (!completion.healthComplete) {
+    throw new AppError(
+      409,
+      'ACKNOWLEDGMENT_LOCKED',
+      'Complete the four annual health forms before signing the acknowledgment.',
+    );
+  }
+}
+
 export function trainingRoutes(services: Services) {
   return async function registerTrainingRoutes(app: FastifyInstance): Promise<void> {
     app.get('/training/current', { preHandler: requireSession }, async (request) => {
@@ -239,10 +394,11 @@ export function trainingRoutes(services: Services) {
       const employee = await services.roster.findById(user.employeeId);
       if (!employee) throw new NotFoundError('Your employee record was not found. Please contact the office.');
 
-      const [record, videos, quiz] = await Promise.all([
+      const [record, videos, quiz, formsSummary] = await Promise.all([
         services.tracker.find(employee.employeeId, user.year),
         services.videos.listVideos(),
         loadQuiz(services, employee.employeeId, user.year),
+        services.forms.summary(employee.employeeId, user.year),
       ]);
       const progress = await loadProgress(services, employee.employeeId, user.year, videos.length);
       const videoStarted = Object.values(progress.map).some(
@@ -251,10 +407,11 @@ export function trainingRoutes(services: Services) {
 
       const quizPassed = quiz.state?.passed ?? false;
       const quizScore = quiz.state?.bestScore ?? record?.latestCount ?? null;
+      const formCompletion = deriveFormCompletion(formsSummary, record);
       const steps = deriveSteps(record, progress, videoStarted, {
         passed: quizPassed,
         score: quizScore,
-      });
+      }, formCompletion);
       const nextStep = steps.find((step) => step.state !== 'complete');
 
       return {
@@ -266,6 +423,8 @@ export function trainingRoutes(services: Services) {
         dueDate: record?.dueDate ?? null,
         quizScore,
         certificateIssued: record?.certificateIssued ?? false,
+        formsComplete: formCompletion.healthComplete,
+        acknowledgmentComplete: formCompletion.acknowledgmentComplete,
         steps,
         nextAction: nextStep?.key ?? 'complete',
       };
@@ -562,48 +721,258 @@ export function trainingRoutes(services: Services) {
       },
     );
 
-    app.get('/forms', { preHandler: requireSession }, async () => {
+    app.get('/forms', { preHandler: requireSession }, async (request) => {
+      const user = currentUser(request);
+      const [summary, record, quiz] = await Promise.all([
+        services.forms.summary(user.employeeId, user.year),
+        services.tracker.find(user.employeeId, user.year),
+        loadQuiz(services, user.employeeId, user.year),
+      ]);
+      const completion = deriveFormCompletion(summary, record);
+      const quizPassed = quiz.state?.passed ?? false;
+
+      const forms = FORM_DEFINITIONS.map((form) => {
+        const status = summary.statuses[form.key]!;
+        return {
+          ...toPublicFormDefinition(form),
+          status: status.status,
+          provisioned: status.provisioned,
+          submittedAt: status.submittedAt,
+          validatedAt: status.validatedAt,
+          reviewFlags: status.reviewFlags,
+        };
+      });
+
+      const note =
+        summary.provisionedCount < summary.totalCount
+          ? 'Some form response lists have not been created yet. Those forms cannot be submitted until the Keystone site owner provisions them.'
+          : !quizPassed
+            ? 'Forms unlock after you pass the Knowledge Check.'
+            : 'The form wording is draft pending management approval. Your answers are recorded against this form version.';
+
       return {
-        forms: FORM_DEFINITIONS.map((form) => ({
-          key: form.key,
-          name: form.name,
-          shortName: form.shortName,
-          description: form.description,
-          sensitive: form.sensitive,
-          status: 'not_provisioned' as const,
-        })),
-        note: 'The five form response lists do not exist in SharePoint yet. Form submission is disabled until they are provisioned with approval.',
+        forms,
+        unlocked: quizPassed,
+        quizPassed,
+        healthComplete: completion.healthComplete,
+        acknowledgmentComplete: completion.acknowledgmentComplete,
+        allComplete: completion.healthComplete && completion.acknowledgmentComplete,
+        provisionedCount: summary.provisionedCount,
+        totalCount: summary.totalCount,
+        contentStatus: 'draft-pending-approval' as const,
+        note,
       };
     });
 
+    app.get('/forms/:key', { preHandler: requireSession }, async (request) => {
+      const user = currentUser(request);
+      const { key } = formKeySchema.parse(request.params);
+      const form = getFormDefinition(key);
+      if (!form) throw new NotFoundError('That annual form was not found.');
+
+      const [detail, summary, record, quiz] = await Promise.all([
+        services.forms.getDetail(form, user.employeeId, user.year),
+        services.forms.summary(user.employeeId, user.year),
+        services.tracker.find(user.employeeId, user.year),
+        loadQuiz(services, user.employeeId, user.year),
+      ]);
+      const completion = deriveFormCompletion(summary, record);
+      const quizPassed = quiz.state?.passed ?? false;
+      const unlocked =
+        quizPassed && (key !== ACKNOWLEDGMENT_FORM_KEY || completion.healthComplete);
+
+      return {
+        form: toPublicFormDefinition(form),
+        status: detail.status,
+        provisioned: detail.provisioned,
+        unlocked,
+        quizPassed,
+        readOnly: detail.readOnly,
+        answers: detail.answers,
+        record: detail.record ? toPublicFormRecord(detail.record) : null,
+        reviewFlags: detail.reviewFlags,
+        rejectionReason: detail.rejectionReason,
+        healthComplete: completion.healthComplete,
+        acknowledgmentComplete: completion.acknowledgmentComplete,
+        note: detail.provisioned
+          ? null
+          : 'This form response list has not been provisioned yet. Please contact the Keystone office.',
+      };
+    });
+
+    app.patch(
+      '/forms/:key/draft',
+      {
+        preHandler: requireSession,
+        config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
+      },
+      async (request) => {
+        const user = currentUser(request);
+        const { key } = formKeySchema.parse(request.params);
+        const form = getFormDefinition(key);
+        if (!form) throw new NotFoundError('That annual form was not found.');
+
+        const body = saveFormSchema.parse(request.body ?? {});
+        await ensureFormsUnlocked(services, user.employeeId, user.year);
+        await ensureAcknowledgmentUnlocked(services, user.employeeId, user.year, key);
+
+        const record = await services.forms.saveDraft(
+          form,
+          user.employeeId,
+          user.year,
+          user.fullName,
+          body.answers as FormAnswers,
+          {
+            ip: request.ip,
+            userAgent: request.headers['user-agent'],
+            correlationId: request.id,
+          },
+        );
+
+        return {
+          saved: true,
+          savedAt: new Date().toISOString(),
+          status: 'draft',
+          recordId: record.recordId,
+        };
+      },
+    );
+
+    app.post(
+      '/forms/:key/submit',
+      {
+        preHandler: requireSession,
+        config: { rateLimit: { max: 20, timeWindow: '1 minute' } },
+      },
+      async (request) => {
+        const user = currentUser(request);
+        const { key } = formKeySchema.parse(request.params);
+        const form = getFormDefinition(key);
+        if (!form) throw new NotFoundError('That annual form was not found.');
+
+        const body = submitFormSchema.parse(request.body ?? {});
+        await ensureFormsUnlocked(services, user.employeeId, user.year);
+        await ensureAcknowledgmentUnlocked(services, user.employeeId, user.year, key);
+
+        const tracker = await services.tracker.find(user.employeeId, user.year);
+        const record = await services.forms.submit(
+          form,
+          user.employeeId,
+          user.year,
+          user.fullName,
+          body.answers as FormAnswers,
+          { dueDate: tracker?.dueDate ?? null },
+          {
+            ip: request.ip,
+            userAgent: request.headers['user-agent'],
+            correlationId: request.id,
+          },
+        );
+
+        const [summary, latestTracker] = await Promise.all([
+          services.forms.summary(user.employeeId, user.year),
+          services.tracker.find(user.employeeId, user.year),
+        ]);
+        const completion = deriveFormCompletion(summary, latestTracker ?? tracker);
+
+        return {
+          record: toPublicFormRecord(record),
+          status: summary.statuses[key]?.status ?? 'submitted',
+          healthComplete: completion.healthComplete,
+          acknowledgmentComplete: completion.acknowledgmentComplete,
+          allComplete: completion.healthComplete && completion.acknowledgmentComplete,
+        };
+      },
+    );
+
     app.get('/certificate', { preHandler: requireSession }, async (request) => {
       const user = currentUser(request);
-      const [record, videos, quiz] = await Promise.all([
+      const [record, videos, quiz, formsSummary] = await Promise.all([
         services.tracker.find(user.employeeId, user.year),
         services.videos.listVideos(),
         loadQuiz(services, user.employeeId, user.year),
+        services.forms.summary(user.employeeId, user.year),
       ]);
       const progress = await loadProgress(services, user.employeeId, user.year, videos.length);
       const videosComplete =
         (record?.videoCompleted ?? false) ||
         (progress.totalCount > 0 && progress.completedCount >= progress.totalCount);
       const quizPassed = (quiz.state?.passed ?? false) || (record?.finalPassed ?? false);
+      const formCompletion = deriveFormCompletion(formsSummary, record);
+      const gates = buildCertificateGates({ videosComplete, quizPassed, formCompletion });
+      const eligible = gates.every((gate) => gate.met);
+      const employee = await services.roster.findById(user.employeeId);
+      const certificateId = employee
+        ? certificateIdFor(employee.employeeId, user.year, employee.fullName)
+        : null;
 
-      const gates = [
-        { key: 'videos', label: 'Required videos complete', met: videosComplete },
-        { key: 'quiz', label: 'Knowledge Check passed', met: quizPassed },
-        { key: 'tb-screening', label: 'TB Screening received', met: record?.tbScreeningCompleted ?? false },
-        { key: 'tb-risk', label: 'TB Risk Assessment received', met: record?.baselineTbRiskAssessmentComplete ?? false },
-        { key: 'health-statement', label: 'Health Statement received', met: record?.healthStatementCompleted ?? false },
-        { key: 'hep-b', label: 'Hepatitis B Acknowledgment received', met: record?.hepBFormCompleted ?? false },
-        { key: 'acknowledgment', label: 'Annual acknowledgment signed', met: record?.acknowledgementSigned ?? false },
-      ];
       return {
-        eligible: gates.every((gate) => gate.met),
-        issued: record?.certificateIssued ?? false,
-        certificateLink: null,
+        eligible,
+        issued: Boolean(record?.certificateIssued) || eligible,
+        certificateLink: eligible ? '/api/v1/certificate/pdf' : null,
+        certificateId,
+        signatory: env.CERTIFICATE_SIGNATORY_NAME,
+        generationAvailable: true,
+        generationNote: eligible
+          ? 'Download or print your certificate. The server checks every gate before generating it.'
+          : 'Finish every gate to unlock the certificate download.',
         gates,
       };
+    });
+
+    app.get('/certificate/pdf', { preHandler: requireSession }, async (request, reply) => {
+      const user = currentUser(request);
+      const employee = await services.roster.findById(user.employeeId);
+      if (!employee) {
+        throw new NotFoundError('Your employee record was not found. Please contact the office.');
+      }
+
+      const [record, videos, quiz, formsSummary] = await Promise.all([
+        services.tracker.find(employee.employeeId, user.year),
+        services.videos.listVideos(),
+        loadQuiz(services, employee.employeeId, user.year),
+        services.forms.summary(employee.employeeId, user.year),
+      ]);
+      const progress = await loadProgress(services, employee.employeeId, user.year, videos.length);
+      const videosComplete =
+        (record?.videoCompleted ?? false) ||
+        (progress.totalCount > 0 && progress.completedCount >= progress.totalCount);
+      const quizPassed = (quiz.state?.passed ?? false) || (record?.finalPassed ?? false);
+      const formCompletion = deriveFormCompletion(formsSummary, record);
+      const gates = buildCertificateGates({ videosComplete, quizPassed, formCompletion });
+      if (!gates.every((gate) => gate.met)) {
+        throw new AppError(
+          409,
+          'CERTIFICATE_NOT_ELIGIBLE',
+          'Complete every required step before downloading your certificate.',
+          { gates },
+        );
+      }
+
+      const { bytes, details } = await buildCertificatePdf({
+        employeeName: employee.fullName,
+        employeeId: employee.employeeId,
+        trainingYear: user.year,
+        score: quiz.state?.bestScore ?? record?.latestCount ?? null,
+        completedAt: new Date().toISOString(),
+      });
+
+      void services.audit.record({
+        eventType: 'Certificate Downloaded',
+        actorType: 'Employee',
+        actorId: employee.employeeId,
+        targetEmployeeId: employee.employeeId,
+        trainingYear: user.year,
+        ip: request.ip,
+        userAgent: request.headers['user-agent'],
+        correlationId: request.id,
+        details: { certificateId: details.certificateId, templateVersion: details.templateVersion },
+      });
+
+      return reply
+        .header('content-type', 'application/pdf')
+        .header('content-disposition', `attachment; filename="${details.certificateId}.pdf"`)
+        .send(Buffer.from(bytes));
     });
 
     app.get('/history', { preHandler: requireSession }, async (request) => {

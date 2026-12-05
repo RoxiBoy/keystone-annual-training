@@ -1,6 +1,6 @@
-import { timingSafeEqual } from 'node:crypto';
 import { env } from '../config/env.js';
 import { AppError, UnauthorizedError } from '../lib/errors.js';
+import { accessCodesMatch, type AccessCodeService } from '../repositories/access-codes.js';
 import { nameMatches, type RosterEmployee, type RosterService } from '../repositories/roster.js';
 
 export interface LoginInput {
@@ -9,15 +9,11 @@ export interface LoginInput {
   accessCode?: string;
 }
 
-function codesMatch(expected: string, provided: string): boolean {
-  const expectedBuffer = Buffer.from(expected.trim().toUpperCase(), 'utf8');
-  const providedBuffer = Buffer.from(provided.trim().toUpperCase(), 'utf8');
-  if (expectedBuffer.length !== providedBuffer.length) return false;
-  return timingSafeEqual(expectedBuffer, providedBuffer);
-}
-
 export class AuthService {
-  constructor(private readonly roster: RosterService) {}
+  constructor(
+    private readonly roster: RosterService,
+    private readonly accessCodes: AccessCodeService,
+  ) {}
 
   async login(input: LoginInput): Promise<RosterEmployee> {
     const employee = await this.roster.findById(input.employeeId);
@@ -43,7 +39,14 @@ export class AuthService {
     }
 
     if (codeIsRequired) {
-      const expectedCode = await this.roster.getTrainingCode(employee);
+      // AT Access Codes is the source of truth once it exists. The roster and
+      // employee-folder fields remain a read-only fallback for older records.
+      const accessRecord = await this.accessCodes.find(employee.employeeId, env.TRAINING_YEAR);
+      const expectedCode =
+        accessRecord && accessRecord.status !== 'Revoked'
+          ? accessRecord.code
+          : await this.roster.getTrainingCode(employee);
+
       if (!expectedCode) {
         throw new AppError(
           409,
@@ -52,8 +55,13 @@ export class AuthService {
         );
       }
 
-      if (!input.accessCode || !codesMatch(expectedCode, input.accessCode)) {
+      if (!input.accessCode || !accessCodesMatch(expectedCode, input.accessCode)) {
         throw new UnauthorizedError('The details do not match our records.');
+      }
+
+      if (accessRecord && accessRecord.status !== 'Revoked') {
+        // Best effort; a failed timestamp update must not block sign-in.
+        void this.accessCodes.markUsed(accessRecord).catch(() => undefined);
       }
     }
 

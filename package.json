@@ -18,6 +18,8 @@
     "provision": "npm --workspace @keystone/server run provision",
     "verify:progress": "npm --workspace @keystone/server run verify:progress",
     "verify:quiz": "npm --workspace @keystone/server run verify:quiz",
+    "verify:forms": "npm --workspace @keystone/server run verify:forms",
+    "verify:admin": "npm --workspace @keystone/server run verify:admin",
     "verify:api": "npm --workspace @keystone/server run verify:api"
   },
   "devDependencies": {

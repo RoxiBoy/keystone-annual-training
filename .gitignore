@@ -7,7 +7,7 @@ build/
 coverage/
 .vite/
 *.tsbuildinfo
-
+src/server/.env.example
 # Secrets
 .env
 .env.*

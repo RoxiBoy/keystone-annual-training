@@ -45,7 +45,7 @@ function main(): void {
   );
   assert.equal(QUIZ_SETTINGS.passMarkPercent, 80);
   assert.equal(QUIZ_SETTINGS.maxAttempts, 3);
-  assert.equal(QUIZ_SETTINGS.contentStatus, 'draft-pending-approval');
+  assert.equal(QUIZ_SETTINGS.contentStatus, 'approved');
 
   const view = listQuizQuestions();
   assert.equal(view.length, 11);
@@ -55,7 +55,10 @@ function main(): void {
   assert.equal(serialized.includes('requiredChoice'), false, 'required choice is never serialized');
   for (const question of view) {
     assert.equal(typeof question.text, 'string');
-    assert.ok(question.choices.length >= 2, `${question.id} has choices`);
+    assert.ok(
+      question.choices.length >= (question.scored ? 2 : 1),
+      `${question.id} has choices`,
+    );
   }
 
   // ---- Grading: full marks ----

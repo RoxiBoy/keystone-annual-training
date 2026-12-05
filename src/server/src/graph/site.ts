@@ -74,6 +74,8 @@ export interface ListItem<TFields = Record<string, unknown>> {
   id: string;
   fields?: TFields;
   webUrl?: string;
+  createdDateTime?: string;
+  lastModifiedDateTime?: string;
 }
 
 function listMatches(list: SharePointList, name: string): boolean {

@@ -10,7 +10,7 @@ const faqs = [
   {
     question: 'Can I pause a video and come back later?',
     answer:
-      'Yes. Once progress storage is enabled, your last position is saved. In preview mode, progress stays in this browser.',
+      'Yes. Your last position is saved on the server, so you can resume on another device. In preview mode, progress stays in this browser.',
   },
   {
     question: 'What happens if I fail the Knowledge Check?',
@@ -21,6 +21,11 @@ const faqs = [
     question: 'Why can I not open the forms yet?',
     answer:
       'The forms unlock after a passing Knowledge Check. If the Knowledge Check is not configured, the office will let you know when it is ready.',
+  },
+  {
+    question: 'Can I change a form after I submit it?',
+    answer:
+      'Submitted forms are locked. If something is wrong, call the Keystone office. The office can ask you to submit a corrected version, which is stored as a new version.',
   },
   {
     question: 'Is my health information emailed?',

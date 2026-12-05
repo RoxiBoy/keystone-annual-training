@@ -1,16 +1,14 @@
 /**
  * Annual form definitions and validation.
  *
- * The wording is a draft pending management approval. Each field maps to a real
- * SharePoint column so responses stay typed and readable in Excel/Power BI.
- * Answer keys are not involved here; form content is not secret, but it is
- * versioned so a live change is deliberate.
+ * The wording in this file is taken from `ignore/forms wordings.txt`, which is
+ * the client-supplied source of truth. Each field maps to a real SharePoint
+ * column so responses stay typed and readable in Excel/Power BI.
  *
  * The four health forms are sensitive. Only the annual acknowledgment is
- * non-sensitive.
+ * non-sensitive. Employee name and Employee ID are stored in the shared
+ * metadata columns and are filled from the signed-in employee record.
  */
-
-import { TRAINING_TOPICS } from './constants.js';
 
 export type FormFieldType =
   | 'yesno'
@@ -97,7 +95,7 @@ const SIGNATURE_FIELDS: FormFieldDefinition[] = [
   {
     key: 'signatureName',
     column: 'SignatureName',
-    label: 'Typed signature (full legal name)',
+    label: 'Employee typed signature',
     type: 'signature',
     required: true,
     common: true,
@@ -156,100 +154,108 @@ function choice(
 // ---- Annual TB Screening & Symptoms Evaluation ----
 
 const TB_SCREENING_YES_FIELDS: FormFieldDefinition[] = [
-  yesno('Q01_Cough3Weeks', 'Q01_Cough3Weeks', 'Cough lasting 3 weeks or longer', {
+  yesno(
+    'Q01_Cough3Weeks',
+    'Q01_Cough3Weeks',
+    'Have you had a cough lasting 3 weeks or longer?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno('Q02_CoughBlood', 'Q02_CoughBlood', 'Have you coughed up blood?', {
     flagOnValues: ['Yes'],
     reviewFlag: 'Positive TB',
   }),
-  yesno('Q02_CoughBlood', 'Q02_CoughBlood', 'Coughed up blood', {
+  yesno('Q03_WeightLoss', 'Q03_WeightLoss', 'Have you had unexplained weight loss?', {
     flagOnValues: ['Yes'],
     reviewFlag: 'Positive TB',
   }),
-  yesno('Q03_WeightLoss', 'Q03_WeightLoss', 'Unexplained weight loss', {
+  yesno('Q04_Fever', 'Q04_Fever', 'Have you had unexplained fever?', {
     flagOnValues: ['Yes'],
     reviewFlag: 'Positive TB',
   }),
-  yesno('Q04_Fever', 'Q04_Fever', 'Unexplained fever', {
+  yesno('Q05_NightSweats', 'Q05_NightSweats', 'Have you had night sweats?', {
     flagOnValues: ['Yes'],
     reviewFlag: 'Positive TB',
   }),
-  yesno('Q05_NightSweats', 'Q05_NightSweats', 'Night sweats', {
+  yesno('Q06_Fatigue', 'Q06_Fatigue', 'Have you had unusual fatigue or weakness?', {
     flagOnValues: ['Yes'],
     reviewFlag: 'Positive TB',
   }),
-  yesno('Q06_Fatigue', 'Q06_Fatigue', 'Unusual fatigue or weakness', {
+  yesno('Q07_ChestPain', 'Q07_ChestPain', 'Have you had chest pain?', {
     flagOnValues: ['Yes'],
     reviewFlag: 'Positive TB',
   }),
-  yesno('Q07_ChestPain', 'Q07_ChestPain', 'Chest pain', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q08_CloseContact', 'Q08_CloseContact', 'Close contact with someone who has active TB', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q09_ProviderToldTB', 'Q09_ProviderToldTB', 'Told by a provider that you have TB or a positive test', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q10_TravelHighTB', 'Q10_TravelHighTB', 'Traveled to or lived in a higher-TB country', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
+  yesno(
+    'Q08_CloseContact',
+    'Q08_CloseContact',
+    'Have you had close contact with someone diagnosed with active tuberculosis?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q09_ProviderToldTB',
+    'Q09_ProviderToldTB',
+    'Have you been told by a healthcare provider that you have TB or a positive TB test?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q10_TravelHighTB',
+    'Q10_TravelHighTB',
+    'Have you traveled to or lived in a country with a higher rate of tuberculosis since your last screening?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
 ];
 
 const TB_SCREENING: FormDefinition = {
   key: 'tb-screening',
-  name: 'Annual TB Screening & Symptoms Evaluation',
+  name: 'Keystone Home Care – Annual TB Screening & Symptoms Evaluation',
   shortName: 'TB Screening',
-  description: 'Symptom and exposure screening required each year.',
+  description:
+    'Please complete this annual tuberculosis screening and symptoms evaluation accurately and completely. Required questions must be answered before submission.',
   listName: 'AT TB Screening',
   version: 'annual-2026-v1',
-  contentStatus: 'draft-pending-approval',
+  contentStatus: 'approved',
   sensitive: true,
   fields: [
     { key: 'DOB', column: 'DOB', label: 'Date of birth', type: 'date', required: true },
-    { key: 'ScreeningDate', column: 'ScreeningDate', label: 'Screening date', type: 'date', required: true },
+    {
+      key: 'ScreeningDate',
+      column: 'ScreeningDate',
+      label: 'Screening date',
+      type: 'date',
+      required: true,
+    },
     ...TB_SCREENING_YES_FIELDS,
     {
       key: 'Q11_Explanation',
       column: 'Q11_Explanation',
-      label: 'Explanation for any Yes answer',
+      label: 'If Yes, please explain',
       type: 'textarea',
       requiredWhen: anyYes(TB_SCREENING_YES_FIELDS),
       maxLength: 2000,
       help: 'Explain each Yes answer. This is required when any symptom or exposure question is Yes.',
     },
     choice('Q12_TestStatus', 'Q12_TestStatus', 'TB testing status', [
-      'No test required',
-      'PPD/TST',
-      'Blood test',
-      'Chest X-ray',
-      'Pending',
+      'No TB test currently required',
+      'PPD/TST completed',
+      'TB blood test completed',
+      'Chest X-ray completed',
+      'Test scheduled / pending',
       'Other',
     ]),
     {
       key: 'Q13_TestDate',
       column: 'Q13_TestDate',
-      label: 'Most recent test date',
+      label: 'Most recent TB test date',
       type: 'date',
-      requiredWhen: { field: 'Q12_TestStatus', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
-      visibleWhen: { field: 'Q12_TestStatus', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
     },
     choice(
       'Q14_TestResult',
       'Q14_TestResult',
-      'Most recent test result',
+      'Most recent TB test result',
       ['Negative', 'Positive', 'Pending', 'Not Applicable'],
-      {
-        requiredWhen: { field: 'Q12_TestStatus', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
-        visibleWhen: { field: 'Q12_TestStatus', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
-        flagOnValues: ['Positive'],
-        reviewFlag: 'Positive TB',
-      },
+      { required: false, flagOnValues: ['Positive'], reviewFlag: 'Positive TB' },
     ),
-    choice('Q15_Attestation', 'Q15_Attestation', 'Attestation', [
-      'I certify that the information above is accurate.',
+    choice('Q15_Attestation', 'Q15_Attestation', 'Employee attestation', [
+      'I certify that the information I provided is true and complete to the best of my knowledge.',
     ]),
     ...SIGNATURE_FIELDS,
   ],
@@ -258,96 +264,111 @@ const TB_SCREENING: FormDefinition = {
 // ---- Baseline TB Risk Assessment ----
 
 const TB_RISK_YES_FIELDS: FormFieldDefinition[] = [
-  yesno('Q01_BornHighTB', 'Q01_BornHighTB', 'Born in a higher-TB country', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q02_LivedHighTB', 'Q02_LivedHighTB', 'Lived in a higher-TB country for an extended period', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q03_CloseContact', 'Q03_CloseContact', 'Close contact with someone who has active TB', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q04_WorkExposure', 'Q04_WorkExposure', 'Worked or volunteered where TB exposure may occur', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q05_PositiveTest', 'Q05_PositiveTest', 'Positive TB skin or blood test', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q06_LatentTB', 'Q06_LatentTB', 'Diagnosed with latent TB', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q07_ActiveTB', 'Q07_ActiveTB', 'Diagnosed with active TB', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q08_Treatment', 'Q08_Treatment', 'Treated for latent or active TB', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
-  yesno('Q09_Symptoms', 'Q09_Symptoms', 'Current TB symptoms', {
-    flagOnValues: ['Yes'],
-    reviewFlag: 'Positive TB',
-  }),
+  yesno(
+    'Q01_BornHighTB',
+    'Q01_BornHighTB',
+    'Were you born in a country where tuberculosis is more common?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q02_LivedHighTB',
+    'Q02_LivedHighTB',
+    'Have you lived for an extended period in a country where tuberculosis is more common?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q03_CloseContact',
+    'Q03_CloseContact',
+    'Have you had close contact with anyone known or suspected to have active TB disease?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q04_WorkExposure',
+    'Q04_WorkExposure',
+    'Have you ever worked or volunteered in a setting where TB exposure may have occurred?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q05_PositiveTest',
+    'Q05_PositiveTest',
+    'Have you ever had a positive TB skin test or positive TB blood test?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q06_LatentTB',
+    'Q06_LatentTB',
+    'Have you ever been diagnosed with latent TB infection?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q07_ActiveTB',
+    'Q07_ActiveTB',
+    'Have you ever been diagnosed with active TB disease?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q08_Treatment',
+    'Q08_Treatment',
+    'Have you ever received treatment for latent TB infection or active TB disease?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
+  yesno(
+    'Q09_Symptoms',
+    'Q09_Symptoms',
+    'Do you currently have any symptoms concerning for TB, such as prolonged cough, fever, night sweats, unexplained weight loss, or coughing up blood?',
+    { flagOnValues: ['Yes'], reviewFlag: 'Positive TB' },
+  ),
 ];
 
 const TB_RISK: FormDefinition = {
   key: 'tb-risk',
-  name: 'Baseline TB Risk Assessment',
+  name: 'Keystone Home Care – Baseline TB Risk Assessment',
   shortName: 'TB Risk Assessment',
-  description: 'Baseline risk questions reviewed annually.',
+  description:
+    'Please complete this Baseline TB Risk Assessment accurately and completely. Your responses will help identify whether additional follow-up may be needed.',
   listName: 'AT TB Risk',
   version: 'annual-2026-v1',
-  contentStatus: 'draft-pending-approval',
+  contentStatus: 'approved',
   sensitive: true,
   fields: [
     { key: 'DOB', column: 'DOB', label: 'Date of birth', type: 'date', required: true },
-    { key: 'AssessmentDate', column: 'AssessmentDate', label: 'Assessment date', type: 'date', required: true },
+    {
+      key: 'AssessmentDate',
+      column: 'AssessmentDate',
+      label: 'Assessment date',
+      type: 'date',
+      required: true,
+    },
     ...TB_RISK_YES_FIELDS,
     {
       key: 'Q10_Explanation',
       column: 'Q10_Explanation',
-      label: 'Explanation for any Yes answer',
+      label: 'If Yes to any of the questions above, please explain',
       type: 'textarea',
       requiredWhen: anyYes(TB_RISK_YES_FIELDS),
       maxLength: 2000,
       help: 'Explain each Yes answer. This is required when any risk question is Yes.',
     },
-    choice('Q11_TestMethod', 'Q11_TestMethod', 'Testing method', [
-      'PPD/TST',
-      'Blood test',
-      'Chest X-ray',
-      'No prior test',
-      'Other',
-    ]),
+    choice(
+      'Q11_TestMethod',
+      'Q11_TestMethod',
+      'Most recent TB testing method',
+      ['PPD / TST', 'TB blood test', 'Chest X-ray', 'No prior test known', 'Other'],
+      { required: false },
+    ),
     {
       key: 'Q12_TestDate',
       column: 'Q12_TestDate',
-      label: 'Most recent test date',
+      label: 'Most recent TB test date',
       type: 'date',
-      requiredWhen: { field: 'Q11_TestMethod', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
-      visibleWhen: { field: 'Q11_TestMethod', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
     },
     choice(
       'Q13_TestResult',
       'Q13_TestResult',
-      'Most recent test result',
+      'Most recent TB test result',
       ['Negative', 'Positive', 'Pending', 'Not Applicable', 'Unknown'],
-      {
-        requiredWhen: { field: 'Q11_TestMethod', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
-        visibleWhen: { field: 'Q11_TestMethod', in: ['PPD/TST', 'Blood test', 'Chest X-ray', 'Other'] },
-        flagOnValues: ['Positive'],
-        reviewFlag: 'Positive TB',
-      },
+      { required: false, flagOnValues: ['Positive'], reviewFlag: 'Positive TB' },
     ),
-    choice('Q14_Attestation', 'Q14_Attestation', 'Attestation', [
-      'I certify that the information above is accurate.',
-    ]),
     ...SIGNATURE_FIELDS,
   ],
 };
@@ -358,63 +379,81 @@ const HEALTH_YES_FIELDS: FormFieldDefinition[] = [
   yesno(
     'Q01_ConditionPreventsDuties',
     'Q01_ConditionPreventsDuties',
-    'A condition that prevents you from safely performing your duties',
+    'Do you currently have any illness or condition that could prevent you from safely performing your assigned job duties?',
     { flagOnValues: ['Yes'], reviewFlag: 'Work Restriction' },
   ),
   yesno(
     'Q02_CommunicableIllness',
     'Q02_CommunicableIllness',
-    'A communicable illness or symptoms of one',
+    'Do you currently have any communicable illness or symptoms that could place a participant or coworker at risk?',
     { flagOnValues: ['Yes'], reviewFlag: 'Work Restriction' },
   ),
   yesno(
     'Q03_WorkRestrictions',
     'Q03_WorkRestrictions',
-    'Work restrictions from a provider',
+    'Are you currently under any work restrictions from a healthcare provider?',
     { flagOnValues: ['Yes'], reviewFlag: 'Work Restriction' },
   ),
   yesno(
     'Q04_HealthChange',
     'Q04_HealthChange',
-    'A significant health change since your last statement',
+    'Have you had any significant change in your health since your last health statement?',
     { flagOnValues: ['Yes'], reviewFlag: 'Work Restriction' },
   ),
   yesno(
     'Q05_AccommodationNeeded',
     'Q05_AccommodationNeeded',
-    'An accommodation or restriction review is needed',
+    'Do you need any workplace accommodation or restriction reviewed by Keystone Home Care?',
     { flagOnValues: ['Yes'], reviewFlag: 'Work Restriction' },
   ),
 ];
 
 const HEALTH_STATEMENT: FormDefinition = {
   key: 'health-statement',
-  name: 'Employee Health Statement',
+  name: 'Keystone Home Care – Employee Health Statement',
   shortName: 'Health Statement',
-  description: 'Annual statement of health and work restrictions.',
+  description:
+    'Please complete this health statement accurately and provide all required information.',
   listName: 'AT Health Statement',
   version: 'annual-2026-v1',
-  contentStatus: 'draft-pending-approval',
+  contentStatus: 'approved',
   sensitive: true,
   fields: [
     { key: 'DOB', column: 'DOB', label: 'Date of birth', type: 'date', required: true },
-    { key: 'StatementDate', column: 'StatementDate', label: 'Statement date', type: 'date', required: true },
+    {
+      key: 'StatementDate',
+      column: 'StatementDate',
+      label: 'Statement date',
+      type: 'date',
+      required: true,
+    },
     ...HEALTH_YES_FIELDS,
     {
       key: 'Q06_Explanation',
       column: 'Q06_Explanation',
-      label: 'Explanation for any Yes answer',
+      label: 'If you answered Yes to any question above, please explain',
       type: 'textarea',
       requiredWhen: anyYes(HEALTH_YES_FIELDS),
       maxLength: 2000,
       help: 'Explain each Yes answer. This is required when any health question is Yes.',
     },
-    choice('Q07_Understanding', 'Q07_Understanding', 'Understanding acknowledgment', [
-      'I understand and acknowledge the statements above.',
-    ]),
-    choice('Q08_Attestation', 'Q08_Attestation', 'Attestation', [
-      'I certify that the information above is accurate.',
-    ]),
+    choice(
+      'Q07_Understanding',
+      'Q07_Understanding',
+      'I understand that I am responsible for promptly notifying Keystone Home Care if a health condition, communicable illness, or work restriction may affect my ability to safely provide services.',
+      ['I understand and acknowledge'],
+      { mustEqual: 'I understand and acknowledge' },
+    ),
+    choice(
+      'Q08_Attestation',
+      'Q08_Attestation',
+      'Employee attestation',
+      ['I certify that the information provided in this Health Statement is true and complete to the best of my knowledge.'],
+      {
+        mustEqual:
+          'I certify that the information provided in this Health Statement is true and complete to the best of my knowledge.',
+      },
+    ),
     ...SIGNATURE_FIELDS,
   ],
 };
@@ -422,109 +461,188 @@ const HEALTH_STATEMENT: FormDefinition = {
 // ---- Hepatitis B Vaccine Acknowledgment ----
 
 const HEP_B_STATUS = [
-  'Completed',
-  'Currently receiving',
-  'Request',
-  'Decline',
-  'Documentation of immunity',
-  'Unsure',
+  'I have already completed the Hepatitis B vaccination series',
+  'I am currently receiving the Hepatitis B vaccination series',
+  'I would like to request the Hepatitis B vaccination',
+  'I decline the Hepatitis B vaccination at this time',
+  'I have documentation of immunity / prior vaccination',
+  'I am unsure and need to speak with Keystone Home Care',
 ] as const;
 
 const HEP_B: FormDefinition = {
   key: 'hep-b',
-  name: 'Hepatitis B Vaccine Acknowledgment',
+  name: 'Keystone Home Care – Hepatitis B Vaccine Acknowledgment',
   shortName: 'Hepatitis B',
-  description: 'Vaccination status, request, or declination.',
+  description:
+    'Keystone Home Care provides this form to document the employee’s Hepatitis B vaccination status and acknowledgment.',
   listName: 'AT Hep B',
   version: 'annual-2026-v1',
-  contentStatus: 'draft-pending-approval',
+  contentStatus: 'approved',
   sensitive: true,
   fields: [
     { key: 'DOB', column: 'DOB', label: 'Date of birth', type: 'date', required: true },
     { key: 'FormDate', column: 'FormDate', label: 'Form date', type: 'date', required: true },
-    choice('Q01_Status', 'Q01_Status', 'Hepatitis B vaccination status', [...HEP_B_STATUS]),
+    choice(
+      'Q01_Status',
+      'Q01_Status',
+      'Please select the option that applies to you',
+      [...HEP_B_STATUS],
+    ),
     {
       key: 'Q02_SeriesCompletedDate',
       column: 'Q02_SeriesCompletedDate',
-      label: 'Date the series was completed',
+      label: 'Date vaccination series was completed',
       type: 'date',
-      requiredWhen: { field: 'Q01_Status', in: ['Completed', 'Documentation of immunity'] },
-      visibleWhen: { field: 'Q01_Status', in: ['Completed', 'Documentation of immunity'] },
+      requiredWhen: {
+        field: 'Q01_Status',
+        in: [
+          'I have already completed the Hepatitis B vaccination series',
+          'I have documentation of immunity / prior vaccination',
+        ],
+      },
+      visibleWhen: {
+        field: 'Q01_Status',
+        in: [
+          'I have already completed the Hepatitis B vaccination series',
+          'I have documentation of immunity / prior vaccination',
+        ],
+      },
+      help: 'Complete if you have already completed the vaccination series or have documentation of immunity / prior vaccination.',
     },
     {
-      ...choice('Q03_DocumentationAvailable', 'Q03_DocumentationAvailable', 'Documentation available', [
-        'Yes',
-        'No',
-      ]),
-      requiredWhen: { field: 'Q01_Status', in: ['Completed', 'Documentation of immunity'] },
-      visibleWhen: { field: 'Q01_Status', in: ['Completed', 'Documentation of immunity'] },
+      ...choice(
+        'Q03_DocumentationAvailable',
+        'Q03_DocumentationAvailable',
+        'Do you have documentation available?',
+        ['Yes', 'No'],
+      ),
+      requiredWhen: {
+        field: 'Q01_Status',
+        in: [
+          'I have already completed the Hepatitis B vaccination series',
+          'I have documentation of immunity / prior vaccination',
+        ],
+      },
+      visibleWhen: {
+        field: 'Q01_Status',
+        in: [
+          'I have already completed the Hepatitis B vaccination series',
+          'I have documentation of immunity / prior vaccination',
+        ],
+      },
+      help: 'Complete if you have already completed the vaccination series or have documentation of immunity / prior vaccination.',
     },
     {
       key: 'Q04_LastDoseDate',
       column: 'Q04_LastDoseDate',
-      label: 'Date of the most recent dose',
+      label: 'Date of most recent dose',
       type: 'date',
-      requiredWhen: { field: 'Q01_Status', equals: 'Currently receiving' },
-      visibleWhen: { field: 'Q01_Status', equals: 'Currently receiving' },
+      requiredWhen: {
+        field: 'Q01_Status',
+        equals: 'I am currently receiving the Hepatitis B vaccination series',
+      },
+      visibleWhen: {
+        field: 'Q01_Status',
+        equals: 'I am currently receiving the Hepatitis B vaccination series',
+      },
+      help: 'Complete if you are currently receiving the Hepatitis B vaccination series.',
     },
     {
-      ...choice('Q05_AdditionalDosesNeeded', 'Q05_AdditionalDosesNeeded', 'Additional doses needed', [
-        'Yes',
-        'No',
-      ]),
-      requiredWhen: { field: 'Q01_Status', equals: 'Currently receiving' },
-      visibleWhen: { field: 'Q01_Status', equals: 'Currently receiving' },
+      ...choice(
+        'Q05_AdditionalDosesNeeded',
+        'Q05_AdditionalDosesNeeded',
+        'Additional dose(s) still needed?',
+        ['Yes', 'No'],
+      ),
+      requiredWhen: {
+        field: 'Q01_Status',
+        equals: 'I am currently receiving the Hepatitis B vaccination series',
+      },
+      visibleWhen: {
+        field: 'Q01_Status',
+        equals: 'I am currently receiving the Hepatitis B vaccination series',
+      },
+      help: 'Complete if you are currently receiving the Hepatitis B vaccination series.',
     },
     {
-      ...choice('Q06_RequestAck', 'Q06_RequestAck', 'Vaccination request acknowledgment', [
-        'I request the Hepatitis B vaccination series.',
-      ]),
-      requiredWhen: { field: 'Q01_Status', equals: 'Request' },
-      visibleWhen: { field: 'Q01_Status', equals: 'Request' },
+      ...choice(
+        'Q06_RequestAck',
+        'Q06_RequestAck',
+        'I am requesting information and assistance regarding Hepatitis B vaccination.',
+        ['I acknowledge'],
+      ),
+      requiredWhen: {
+        field: 'Q01_Status',
+        equals: 'I would like to request the Hepatitis B vaccination',
+      },
+      visibleWhen: {
+        field: 'Q01_Status',
+        equals: 'I would like to request the Hepatitis B vaccination',
+      },
+      help: 'Complete if you would like to request the Hepatitis B vaccination.',
+      mustEqual: 'I acknowledge',
     },
     {
-      ...choice('Q07_DeclineAck', 'Q07_DeclineAck', 'Vaccination declination acknowledgment', [
-        'I decline the Hepatitis B vaccination series.',
-      ]),
-      requiredWhen: { field: 'Q01_Status', equals: 'Decline' },
-      visibleWhen: { field: 'Q01_Status', equals: 'Decline' },
+      ...choice(
+        'Q07_DeclineAck',
+        'Q07_DeclineAck',
+        'I understand that Hepatitis B vaccination may be available to eligible employees based on occupational exposure requirements. I am declining vaccination at this time and understand that I may request additional information or reconsider later.',
+        ['I acknowledge and decline vaccination at this time'],
+      ),
+      requiredWhen: {
+        field: 'Q01_Status',
+        equals: 'I decline the Hepatitis B vaccination at this time',
+      },
+      visibleWhen: {
+        field: 'Q01_Status',
+        equals: 'I decline the Hepatitis B vaccination at this time',
+      },
+      help: 'Complete if you are declining the Hepatitis B vaccination at this time.',
+      mustEqual: 'I acknowledge and decline vaccination at this time',
     },
-    choice('Q08_Attestation', 'Q08_Attestation', 'Attestation', [
-      'I certify that the information above is accurate.',
-    ]),
+    choice(
+      'Q08_Attestation',
+      'Q08_Attestation',
+      'Employee attestation',
+      ['I certify that the information provided above is accurate to the best of my knowledge.'],
+      {
+        mustEqual:
+          'I certify that the information provided above is accurate to the best of my knowledge.',
+      },
+    ),
     ...SIGNATURE_FIELDS,
   ],
 };
 
 // ---- Annual Training Acknowledgment and Signature ----
 
-const TOPIC_FIELDS: FormFieldDefinition[] = TRAINING_TOPICS.map((topic, index) => ({
-  key: `Q01${String.fromCharCode(97 + index)}_Topic`,
-  column: `Q01${String.fromCharCode(97 + index)}_Topic`,
-  label: topic,
-  type: 'yesno' as const,
-  options: YES_NO,
-  required: true,
-  mustEqual: 'Yes',
-}));
-
 const ACKNOWLEDGMENT: FormDefinition = {
   key: 'acknowledgment',
   name: 'Annual Training Acknowledgment and Signature',
   shortName: 'Annual Acknowledgment',
-  description: 'Confirm the six training topics and sign the annual acknowledgment.',
+  description:
+    'Confirm your annual training and record your typed signature. This form unlocks after the four health forms are complete.',
   listName: 'AT Annual Acknowledgment',
   version: 'annual-2026-v1',
-  contentStatus: 'draft-pending-approval',
+  contentStatus: 'approved',
   sensitive: false,
   fields: [
-    ...TOPIC_FIELDS,
-    choice('Q02_Acknowledgment', 'Q02_Acknowledgment', 'Acknowledgment', ['I acknowledge and agree.']),
+    choice('Q00_TrainingYear', 'Q00_TrainingYear', 'Training year', ['2026'], {
+      mustEqual: '2026',
+    }),
+    choice(
+      'Q02_Acknowledgment',
+      'Q02_Acknowledgment',
+      'Annual Training Acknowledgment',
+      ['I acknowledge and agree'],
+      { mustEqual: 'I acknowledge and agree' },
+    ),
     {
       key: 'Q03_Comments',
       column: 'Q03_Comments',
-      label: 'Comments (optional)',
+      label: 'Comments',
       type: 'textarea',
+      required: false,
       maxLength: 2000,
     },
     ...SIGNATURE_FIELDS,

@@ -10,7 +10,11 @@ import { VideoProgressService } from './repositories/video-progress.js';
 import { AuditService } from './repositories/audit.js';
 import { QuizService } from './repositories/quiz.js';
 import { QuizAttemptService } from './repositories/quiz-attempts.js';
+import { FormService } from './repositories/forms.js';
+import { AccessCodeService } from './repositories/access-codes.js';
+import { AdminService } from './repositories/admins.js';
 import { AuthService } from './auth/service.js';
+import { EmailService } from './email/service.js';
 
 export interface Services {
   graph: GraphClient;
@@ -22,6 +26,10 @@ export interface Services {
   audit: AuditService;
   quiz: QuizService;
   quizAttempts: QuizAttemptService;
+  forms: FormService;
+  accessCodes: AccessCodeService;
+  admins: AdminService;
+  email: EmailService;
   auth: AuthService;
 }
 
@@ -41,7 +49,26 @@ export function createServices(): Services {
   const videoProgress = new VideoProgressService(graph, site, audit);
   const quiz = new QuizService(graph, site);
   const quizAttempts = new QuizAttemptService(graph, site, audit);
-  const auth = new AuthService(roster);
+  const forms = new FormService(graph, site, audit);
+  const accessCodes = new AccessCodeService(graph, site, audit);
+  const admins = new AdminService(graph, site, audit);
+  const email = new EmailService();
+  const auth = new AuthService(roster, accessCodes);
 
-  return { graph, site, roster, tracker, videos, videoProgress, audit, quiz, quizAttempts, auth };
+  return {
+    graph,
+    site,
+    roster,
+    tracker,
+    videos,
+    videoProgress,
+    audit,
+    quiz,
+    quizAttempts,
+    forms,
+    accessCodes,
+    admins,
+    email,
+    auth,
+  };
 }

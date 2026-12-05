@@ -9,6 +9,7 @@ import { VideosPage } from './pages/VideosPage';
 import { VideoPlayerPage } from './pages/VideoPlayerPage';
 import { QuizPage } from './pages/QuizPage';
 import { FormsPage } from './pages/FormsPage';
+import { FormPage } from './pages/FormPage';
 import { CertificatePage } from './pages/CertificatePage';
 import { HelpPage } from './pages/HelpPage';
 import { AdminPage } from './pages/AdminPage';
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="/videos/:key" element={<VideoPlayerPage />} />
         <Route path="/quiz" element={<QuizPage />} />
         <Route path="/forms" element={<FormsPage />} />
+        <Route path="/forms/:key" element={<FormPage />} />
         <Route path="/certificate" element={<CertificatePage />} />
         <Route path="/help" element={<HelpPage />} />
       </Route>

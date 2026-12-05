@@ -15,6 +15,8 @@
     "provision": "tsx src/scripts/provision.ts",
     "verify:progress": "tsx src/scripts/verify-progress.ts",
     "verify:quiz": "tsx src/scripts/verify-quiz.ts",
+    "verify:forms": "tsx src/scripts/verify-forms.ts && tsx src/scripts/verify-forms-repo.ts",
+    "verify:admin": "tsx src/scripts/verify-admin.ts",
     "verify:api": "tsx src/scripts/verify-api.ts"
   },
   "dependencies": {
@@ -26,6 +28,7 @@
     "dotenv": "^16.5.0",
     "fastify": "^5.3.3",
     "jose": "^6.0.11",
+    "pdf-lib": "^1.17.1",
     "pino": "^9.7.0",
     "zod": "^4.6.7"
   },
