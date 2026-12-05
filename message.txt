@@ -1,0 +1,238 @@
+KEYSTONE ANNUAL TRAINING - PROJECT STATUS / HANDOFF NOTE
+Written: 2026-12-04
+Audience: another AI assistant or developer taking over this task
+
+
+1. BROADER GOAL
+----------------
+Build a web app for Keystone Home Care. Caregivers stream the required annual
+training videos, pass a knowledge check, complete the annual health/training
+forms, sign the acknowledgment, and receive a certificate that is saved to
+their SharePoint employee folder.
+
+Stack: React SPA + Node.js/TypeScript API (Fastify). Microsoft 365/SharePoint is
+the database - there is no SQL database. The backend talks to SharePoint through
+Microsoft Graph using an app-only identity.
+
+Authoritative documents in the repo:
+  plans/plan.md                    - full architecture and requirements
+  notes/sharepoint-and-roster.txt  - real SharePoint structure, list columns,
+                                     quiz state rules, open questions
+  src/server/.env                  - Entra IDs and client secret (never commit)
+
+
+2. WHAT WE ARE DOING RIGHT NOW
+------------------------------
+One narrow infrastructure task: give the Node server write access to exactly
+one SharePoint site, and nothing else.
+
+  Site: https://keystonehomecarellc.sharepoint.com/sites/KeystoneHomeCareOperations
+
+The server needs to read the employee roster, write tracker/list items, upload
+certificate PDFs, and read training videos from that site. It must not be able
+to touch any other site in the tenant.
+
+This is done with the "Sites.Selected" model, which has three independent parts:
+
+  A. An Entra app registration (the identity).
+  B. Microsoft Graph application permission "Sites.Selected", admin-consented.
+     On its own this grants access to ZERO sites.
+  C. A per-site grant on the Keystone site with role "write". This is the actual
+     allow-list entry, stored on the site and created with:
+        POST /sites/{site-id}/permissions
+     (the PnP cmdlet Grant-PnPEntraIDAppSitePermission does the same thing)
+
+A and B are reported done. C is NOT done. That is the current blocker.
+
+
+3. WHAT HAS BEEN ACHIEVED SO FAR
+--------------------------------
+- App registration "Keystone Training API" created in Entra (single tenant,
+  no redirect URI), client secret generated and stored.
+- Graph application permission Sites.Selected added, admin consent reported
+  granted by the user (not independently verified yet).
+- Values are already in src/server/.env:
+      ENTRA_CLIENT_ID       (GUID, populated)
+      ENTRA_TENANT_ID       (GUID, populated)
+      CLIENT_SECRET_ID      (GUID, populated)
+      CLIENT_SECRET_VALUE   (populated - never print, never commit)
+      SECRET_NAME           (populated)
+- PowerShell 7.7 (Microsoft Store build) is installed. PnP.PowerShell 3.5.0 is
+  installed for the user at:
+      C:\Users\Saurab\Documents\PowerShell\Modules\PnP.PowerShell\3.5.0
+- No permission entry on the site has been confirmed yet.
+- The end-to-end token test has NOT been run yet.
+
+
+4. METHODS TRIED AND WHY THEY FAILED
+------------------------------------
+Attempt 1 - PnP PowerShell (failed)
+  Command:
+    Connect-PnPOnline `
+      -Url "https://keystonehomecarellc.sharepoint.com/sites/KeystoneHomeCareOperations" `
+      -Interactive
+
+  Errors:
+    WARNING: Please specify a valid client id for an Entra ID App Registration.
+    Connect-PnPOnline: Specified method is not supported.
+
+  Cause: since 9 September 2024 PnP.PowerShell no longer ships a shared
+  multi-tenant "PnP Management Shell" app. -Interactive now REQUIRES
+  -ClientId pointing at an app registration configured for interactive
+  (delegated) login: redirect URI http://localhost, public client, delegated
+  permissions. The Keystone app is app-only (secret + application permission),
+  so it cannot be reused for this without mixing permission models.
+  "Specified method is not supported" is the auth flow collapsing after the
+  missing client id. The failing shell was also elevated (C:\Windows\System32);
+  elevation is not the root cause but should be avoided.
+
+Attempt 2 - Graph Explorer (in progress, blocked by UI/parser)
+  URL pasted:
+    https://graph.microsoft.com/v1.0/sites/keystonehomecarellc.sharepoint.com:/sites/KeystoneHomeCareOperations
+
+  Result: red message "No resource was found matching this query"; the
+  "Run query" button is disabled and the "Modify permissions" tab shows
+  unrelated scopes (User.Read, Directory.Read.All, AgentIdUser...).
+
+  Cause: Graph Explorer's URL parser does not recognise the
+  "hostname:/sites/path" form. This is a client-side validation issue, not a
+  Graph error. Because the tab is query-scoped, Sites.FullControl.All never
+  appears, so it cannot be consented from there while the query is invalid.
+
+  Workarounds prepared but NOT yet confirmed working:
+    a) GET https://graph.microsoft.com/v1.0/sites?search=KeystoneHomeCareOperations
+       Copy the matching site "id" (format:
+       hostname,<site-collection-guid>,<web-guid>).
+    b) Or build the id manually from:
+         .../sites/KeystoneHomeCareOperations/_api/site/id
+         .../sites/KeystoneHomeCareOperations/_api/web/id
+       joined as: keystonehomecarellc.sharepoint.com,<siteGuid>,<webGuid>
+    Then POST to the plain form, which the parser accepts:
+       https://graph.microsoft.com/v1.0/sites/{site-id}/permissions
+    Body:
+       {
+         "roles": ["write"],
+         "grantedToIdentities": [{
+           "application": {
+             "id": "<ENTRA_CLIENT_ID>",
+             "displayName": "Keystone Training API"
+           }
+         }]
+       }
+
+Attempt 3 - Microsoft Graph PowerShell (recommended fallback, not yet tried)
+    Install-Module Microsoft.Graph.Authentication, Microsoft.Graph.Sites -Scope CurrentUser -Force
+    Connect-MgGraph -Scopes "Sites.FullControl.All" -NoWelcome
+    $site = Get-MgSite -SiteId "keystonehomecarellc.sharepoint.com:/sites/KeystoneHomeCareOperations"
+    New-MgSitePermission -SiteId $site.Id -BodyParameter @{
+        roles = @("write")
+        grantedToIdentities = @(@{ application = @{ id = $clientId; displayName = "Keystone Training API" } })
+    }
+  This uses Microsoft's own Graph app, so no custom PnP app registration is
+  needed. It still requires the signed-in user to be able to consent to
+  Sites.FullControl.All.
+
+
+5. WHERE WE ARE STUCK
+---------------------
+The per-site grant has not been created. Two candidate blockers, not yet
+distinguished:
+
+  (a) UI/parser friction in Graph Explorer (fixable with the workarounds above);
+  (b) insufficient admin rights. The per-site grant requires delegated
+      Sites.FullControl.All plus a SharePoint Administrator or higher role.
+      SharePoint Administrator can manage sites but generally cannot consent
+      to Graph scopes; that needs Global Administrator (or equivalent).
+      It is not confirmed which role the user holds.
+
+Do not assume (a). If Connect-MgGraph -Scopes "Sites.FullControl.All" does not
+present an acceptable consent screen, the blocker is (b) and the task must be
+handed to IT. The request is a single POST to /sites/{id}/permissions.
+
+
+6. DEFINITION OF DONE
+---------------------
+1. GET /sites/{id}/permissions lists the app with roles ["write"].
+2. A client-credentials token minted with ENTRA_CLIENT_ID + ENTRA_CLIENT_SECRET
+   can call GET /sites/{id}/lists and returns list names (HTTP 200).
+3. The PermissionId is recorded for future revocation.
+
+Token test (run in PowerShell; reads .env, never prints the secret):
+    $cfg = @{}
+    Get-Content "src\server\.env" | Where-Object { $_ -match '=' } | ForEach-Object {
+        $k, $v = $_ -split '=', 2
+        $cfg[$k.Trim().TrimStart([char]0xFEFF)] = $v.Trim()
+    }
+    $tok = Invoke-RestMethod -Method Post `
+      -Uri "https://login.microsoftonline.com/$($cfg['ENTRA_TENANT_ID'])/oauth2/v2.0/token" `
+      -Body @{
+          client_id     = $cfg['ENTRA_CLIENT_ID']
+          client_secret = $cfg['CLIENT_SECRET_VALUE']
+          scope         = "https://graph.microsoft.com/.default"
+          grant_type    = "client_credentials"
+      }
+    $h = @{ Authorization = "Bearer $($tok.access_token)" }
+    $site = Invoke-RestMethod -Headers $h `
+      "https://graph.microsoft.com/v1.0/sites/keystonehomecarellc.sharepoint.com:/sites/KeystoneHomeCareOperations"
+    Invoke-RestMethod -Headers $h "https://graph.microsoft.com/v1.0/sites/$($site.id)/lists" |
+      Select-Object -ExpandProperty value | Select-Object name, id
+
+Expected: list names. 403 = grant missing / consent missing / propagation
+(allow 5-15 min). 401 = wrong client id, wrong secret, or expired secret.
+
+Rollback:
+    Revoke-PnPEntraIDAppSitePermission -PermissionId "<id>" -Site "<site url>"
+  or DELETE /sites/{site-id}/permissions/{permission-id}
+
+
+7. CONTEXT THAT MATTERS FOR THE NEXT STEPS
+------------------------------------------
+- Do NOT paste CLIENT_SECRET_VALUE into chat, logs, tickets, or commits. All
+  scripts read it from src/server/.env locally.
+- The app display name is inconsistent in older notes: plan.md uses
+  "Keystone Annual Training", the setup snippet uses "Keystone Training API".
+  The display name is cosmetic; only the AppId matters. Prefer the actual
+  registration name.
+- The grant is site-collection scoped. The app can write to any list in that
+  site, including the health-form lists. That is expected and is why the scope
+  is one site rather than tenant-wide Sites.ReadWrite.All.
+- Do not add the app as a Site Owner/Member as a shortcut: that does not grant
+  Graph app-only access and is broader than needed.
+- Plan prefers a client certificate over a secret (plan.md 10.3). The current
+  secret has an expiry date that must be tracked.
+- The React front-end never holds SharePoint credentials. Only the Node server.
+- No test site exists. Testing will use a fake employee folder under
+  Active Employees, created and later deleted by the owner.
+
+Known SharePoint reality (from notes/sharepoint-and-roster.txt):
+- Roster is folder-based, not a conventional list:
+  Documents/Keystone Employees/Active Employees/<one folder per employee>
+  Folder columns: Name, Applicant ID, Employee ID, Training Code.
+- Existing lists that must not be duplicated:
+  "Keystone Annual Training Tracker" (30 columns, names preserved exactly,
+  including the misspelling "Acknowldgement Signed")
+  "Annual Training Quiz Attempt History" (misspelling "retraining Triggegred")
+- Employee email is assumed to come from the tracker, not the roster.
+- Training Code is replaced every year and is reused from the roster column.
+
+
+8. STATUS OF THE OTHER SETUP ITEMS
+----------------------------------
+From the original 13-item "what I need from you" checklist:
+  #1 SharePoint service identity  - app + Sites.Selected done; per-site grant
+                                    is the open item described above.
+  #2 List internal schema        - NOT received (Get-PnPField output pending).
+  #3 Roster library location     - NOT confirmed (Documents vs separate lib).
+  #4 Create lists permission     - NOT confirmed.
+  #5 Create subfolders permission- NOT confirmed.
+  #6 Video location/metadata     - NOT received.
+  #7 Quiz content                - NOT received.
+  #8 Five form schemas           - NOT received.
+  #9 Mailbox + Mail.Send         - NOT received.
+  #10 Runtime/hosting info       - NOT received.
+  #11 Admin login method         - NOT decided.
+  #12 Certificate assets         - NOT received.
+  #13 Test employee              - NOT created yet.
+
+Provisioning of lists/columns (plan.md 9.18) must wait until #1 is closed and
+#2/#3 are answered, because the real internal field names drive the mapping.

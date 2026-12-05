@@ -1,0 +1,24 @@
+skills/
+training videos/
+ignore/
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+
+# Logs and local artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+notes/sharepoint-discovery.json
