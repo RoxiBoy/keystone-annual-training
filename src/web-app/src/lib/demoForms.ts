@@ -240,10 +240,11 @@ export const DEMO_FORM_TEMPLATES: FormTemplate[] = [
     description: 'Confirm the six training topics and sign the annual acknowledgment.',
     sensitive: false,
     version: 'preview-sample',
-    contentStatus: 'draft-pending-approval',
+    contentStatus: 'approved',
     fields: [
+      { ...choice('Q00_TrainingYear', 'Training year', ['2026']), mustEqual: '2026' },
       ...ACKNOWLEDGMENT_TOPICS,
-      choice('Q02_Acknowledgment', 'Acknowledgment', ['I acknowledge and agree.']),
+      { ...choice('Q02_Acknowledgment', 'Acknowledgment', ['I acknowledge and agree']), mustEqual: 'I acknowledge and agree' },
       {
         key: 'Q03_Comments',
         label: 'Comments (optional)',

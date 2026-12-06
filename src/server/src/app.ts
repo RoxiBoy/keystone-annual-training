@@ -12,6 +12,7 @@ import { healthRoutes } from './routes/health.js';
 import { authRoutes } from './routes/auth.js';
 import { trainingRoutes } from './routes/training.js';
 import { adminRoutes } from './routes/admin.js';
+import { renewalRoutes } from './routes/renewals.js';
 
 export interface BuildAppOptions {
   services?: Services;
@@ -25,8 +26,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   // so normalize the instance type here and keep the public signature stable.
   const app = Fastify(
     options.logger === false
-      ? { logger: false, trustProxy: true, bodyLimit: 1_048_576 }
-      : { loggerInstance: logger, trustProxy: true, bodyLimit: 1_048_576 },
+      ? { logger: false, trustProxy: true, bodyLimit: 15 * 1024 * 1024 }
+      : { loggerInstance: logger, trustProxy: true, bodyLimit: 15 * 1024 * 1024 },
   ) as unknown as FastifyInstance;
 
   await app.register(helmet, {
@@ -146,6 +147,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
   await app.register(authRoutes(services), { prefix: '/api/v1' });
   await app.register(trainingRoutes(services), { prefix: '/api/v1' });
   await app.register(adminRoutes(services), { prefix: '/api/v1' });
+  await app.register(renewalRoutes(services), { prefix: '/api/v1' });
 
   return app;
 }

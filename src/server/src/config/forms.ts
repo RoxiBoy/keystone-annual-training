@@ -10,6 +10,8 @@
  * metadata columns and are filled from the signed-in employee record.
  */
 
+import { TRAINING_TOPICS } from './constants.js';
+
 export type FormFieldType =
   | 'yesno'
   | 'date'
@@ -616,6 +618,16 @@ const HEP_B: FormDefinition = {
 
 // ---- Annual Training Acknowledgment and Signature ----
 
+const ACKNOWLEDGMENT_TOPICS: FormFieldDefinition[] = TRAINING_TOPICS.map((topic, index) => ({
+  ...yesno(
+    `Q01${String.fromCharCode(97 + index)}_Topic`,
+    `Q01${String.fromCharCode(97 + index)}_Topic`,
+    topic,
+    { mustEqual: 'Yes' },
+  ),
+  help: 'This topic must be acknowledged with Yes.',
+}));
+
 const ACKNOWLEDGMENT: FormDefinition = {
   key: 'acknowledgment',
   name: 'Annual Training Acknowledgment and Signature',
@@ -630,6 +642,7 @@ const ACKNOWLEDGMENT: FormDefinition = {
     choice('Q00_TrainingYear', 'Q00_TrainingYear', 'Training year', ['2026'], {
       mustEqual: '2026',
     }),
+    ...ACKNOWLEDGMENT_TOPICS,
     choice(
       'Q02_Acknowledgment',
       'Q02_Acknowledgment',

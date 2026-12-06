@@ -429,3 +429,43 @@ export interface QuizQuestion {
   active: boolean;
   version: string;
 }
+
+export interface RenewalContext {
+  type: 'employee' | 'consumer';
+  id: string;
+  name: string;
+  status: string;
+  email?: string | null;
+  folderName?: string | null;
+  hasFolder?: boolean;
+  rowId?: string;
+  documentType?: string;
+  expirationDate?: string | null;
+  issueDate?: string | null;
+  documentStatus?: string;
+  evidenceLink?: string;
+}
+
+export interface RenewalContextResponse {
+  context: RenewalContext;
+  matches?: RenewalContext[];
+  documentType: string | null;
+  documentTypes?: string[];
+  saveLocation: {
+    library: string;
+    folder?: string | null;
+    note: string;
+  };
+}
+
+export interface RenewalSubmitResult {
+  ok: boolean;
+  type: 'employee' | 'consumer';
+  employeeId?: string;
+  consumerId?: string;
+  rowId?: string;
+  documentType: string;
+  fileName: string;
+  webUrl: string | null;
+  message: string;
+}

@@ -181,6 +181,65 @@ export class GraphClient {
     return this.request<T>(path, { method: 'PATCH', body });
   }
 
+  async requestBuffer<T>(path: string, options: {
+    method?: 'PUT' | 'POST' | 'PATCH';
+    body: Buffer | Uint8Array;
+    contentType?: string;
+    query?: GraphQuery;
+    maxRetries?: number;
+  }): Promise<T> {
+    const method = options.method ?? 'PUT';
+    const maxRetries = options.maxRetries ?? 3;
+    const url = this.buildUrl(path, options.query);
+    for (let attempt = 0; ; attempt += 1) {
+      const token = await this.getAccessToken();
+      let response: Response;
+      try {
+        response = await this.fetchImpl(url, {
+          method,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: 'application/json',
+            'Content-Type': options.contentType ?? 'application/octet-stream',
+          },
+          body: options.body as any,
+        });
+      } catch (error) {
+        if (attempt < maxRetries) {
+          const delay = Math.min(8_000, 500 * 2 ** attempt);
+          this.logger?.warn({ err: error, attempt, delay }, 'Graph binary request failed; retrying');
+          await sleep(delay);
+          continue;
+        }
+        throw error;
+      }
+      const text = await response.text();
+      if (response.ok) {
+        if (!text) return undefined as T;
+        return JSON.parse(text) as T;
+      }
+      const canRetry = attempt < maxRetries && (response.status === 429 || response.status === 503 || response.status === 504);
+      if (canRetry) {
+        const retryAfter = response.headers.get('retry-after');
+        const delay = retryAfter ? Number(retryAfter) * 1000 : Math.min(8_000, 500 * 2 ** attempt);
+        await sleep(Number.isFinite(delay) && delay > 0 ? delay : 1000);
+        continue;
+      }
+      let message = `Microsoft Graph request failed with status ${response.status}.`;
+      let code: string | undefined;
+      let requestId: string | undefined;
+      try {
+        const data = JSON.parse(text) as { error?: { code?: string; message?: string; innerError?: { 'request-id'?: string } } };
+        code = data.error?.code;
+        message = data.error?.message ?? message;
+        requestId = data.error?.innerError?.['request-id'];
+      } catch {
+        // ignore parse error
+      }
+      throw new GraphError(response.status, message, { code, requestId, body: text });
+    }
+  }
+
   async *paginate<T>(path: string, query?: GraphQuery): AsyncGenerator<T> {
     let next: string | undefined = path;
     let currentQuery = query;

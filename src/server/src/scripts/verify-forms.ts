@@ -199,11 +199,26 @@ function main(): void {
   decline.Q07_DeclineAck = '';
   assert.ok(validate(hepB, decline).errors.Q07_DeclineAck);
 
-  // ---- Acknowledgment: training year and statement are required ----
+  // ---- Acknowledgment: training year, six topics, and statement are required ----
   const acknowledgment = form('acknowledgment');
   const acknowledgmentAnswers = validAnswers(acknowledgment);
   assert.equal(acknowledgmentAnswers.Q00_TrainingYear, '2026');
   assert.equal(acknowledgmentAnswers.Q02_Acknowledgment, 'I acknowledge and agree');
+
+  const topicKeys = [
+    'Q01a_Topic',
+    'Q01b_Topic',
+    'Q01c_Topic',
+    'Q01d_Topic',
+    'Q01e_Topic',
+    'Q01f_Topic',
+  ] as const;
+  for (const key of topicKeys) {
+    const field = acknowledgment.fields.find((entry) => entry.key === key);
+    assert.ok(field, `${key} exists on acknowledgment`);
+    assert.equal(field?.mustEqual, 'Yes');
+    assert.equal(acknowledgmentAnswers[key], 'Yes');
+  }
 
   const wrongYear = validAnswers(acknowledgment);
   wrongYear.Q00_TrainingYear = '2025';
@@ -212,6 +227,14 @@ function main(): void {
   const noAcknowledgment = validAnswers(acknowledgment);
   noAcknowledgment.Q02_Acknowledgment = '';
   assert.ok(validate(acknowledgment, noAcknowledgment).errors.Q02_Acknowledgment);
+
+  for (const key of topicKeys) {
+    const missingTopic = validAnswers(acknowledgment);
+    missingTopic[key] = 'No';
+    const result = validate(acknowledgment, missingTopic);
+    assert.equal(result.ok, false, `${key} must be Yes`);
+    assert.ok(result.errors[key], `${key} reports an error when not acknowledged`);
+  }
 
   const acknowledgmentComplete = validate(acknowledgment, validAnswers(acknowledgment));
   assert.equal(acknowledgmentComplete.ok, true);

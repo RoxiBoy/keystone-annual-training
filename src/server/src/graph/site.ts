@@ -1,5 +1,5 @@
 import { env } from '../config/env.js';
-import { NotFoundError } from '../lib/errors.js';
+import { GraphError, NotFoundError } from '../lib/errors.js';
 import type { GraphClient, GraphCollection } from './client.js';
 
 export interface SiteInfo {
@@ -249,5 +249,72 @@ export class SiteService {
       { $expand: 'fields' },
     );
     return item.fields ?? {};
+  }
+
+  async ensureFolderPath(path: string): Promise<DriveItem> {
+    const segments = path
+      .split('/')
+      .map((segment) => segment.trim())
+      .filter(Boolean);
+    if (segments.length === 0) {
+      throw new Error('Folder path is required.');
+    }
+
+    const drive = await this.getDrive();
+    let currentPath = '';
+    let currentItem: DriveItem | null = null;
+
+    for (const segment of segments) {
+      const parentPath = currentPath;
+      currentPath = currentPath ? `${currentPath}/${segment}` : segment;
+      try {
+        currentItem = await this.getItemByPath(currentPath, 'id,name,webUrl,folder,file');
+      } catch (error) {
+        if (!(error instanceof GraphError) || error.status !== 404) {
+          throw error;
+        }
+        const endpoint = parentPath
+          ? `/drives/${drive.id}/root:/${encodeDrivePath(parentPath)}:/children`
+          : `/drives/${drive.id}/root/children`;
+        currentItem = await this.graph.post<DriveItem>(endpoint, {
+          name: segment,
+          folder: {},
+          '@microsoft.graph.conflictBehavior': 'replace',
+        });
+      }
+
+      if (!currentItem.folder) {
+        throw new Error(`Path segment is not a folder: ${currentPath}`);
+      }
+    }
+
+    if (!currentItem) {
+      throw new Error('Folder could not be resolved.');
+    }
+    return currentItem;
+  }
+
+  async uploadSmallFileToPath(
+    folderPath: string,
+    fileName: string,
+    content: Buffer | Uint8Array,
+    contentType: string,
+  ): Promise<DriveItem> {
+    const safeName =
+      fileName
+        .replace(/[\\/:*?"<>|#%]/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim() || 'document';
+    const fullPath = `${folderPath.replace(/\/+$/, '')}/${safeName}`;
+    const drive = await this.getDrive();
+    return this.graph.requestBuffer<DriveItem>(
+      `/drives/${drive.id}/root:/${encodeDrivePath(fullPath)}:/content`,
+      { method: 'PUT', body: content, contentType },
+    );
+  }
+
+  async updateDriveItemFields(itemId: string, fields: Record<string, unknown>): Promise<void> {
+    const drive = await this.getDrive();
+    await this.graph.patch(`/drives/${drive.id}/items/${itemId}/listItem/fields`, fields);
   }
 }

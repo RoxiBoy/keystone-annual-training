@@ -13,6 +13,7 @@ import { FormPage } from './pages/FormPage';
 import { CertificatePage } from './pages/CertificatePage';
 import { HelpPage } from './pages/HelpPage';
 import { AdminPage } from './pages/AdminPage';
+import { RenewalPage } from './pages/RenewalPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 function Protected({ children }: { children: ReactNode }) {
@@ -33,6 +34,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/admin" element={<AdminPage />} />
+      <Route path="/renew" element={<RenewalPage />} />
 
       <Route
         element={

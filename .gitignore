@@ -1,3 +1,7 @@
+New folder/
+handoff.md
+src/server/.env.example
+New folder.zip
 skills/
 training videos/
 ignore/
@@ -7,11 +11,9 @@ build/
 coverage/
 .vite/
 *.tsbuildinfo
-src/server/.env.example
 # Secrets
 .env
 .env.*
-!.env.example
 *.pem
 *.pfx
 *.key

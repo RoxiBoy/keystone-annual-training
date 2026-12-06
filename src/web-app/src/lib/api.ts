@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   AccessCodeRecord,
   AdminAccount,
   AdminDashboard,
@@ -345,3 +345,41 @@ export const api = {
       body: JSON.stringify(changes),
     }),
 };
+
+export async function getRenewalContext(params: {
+  type: 'employee' | 'consumer';
+  id: string;
+  documentType?: string;
+  rowId?: string;
+  token?: string;
+}): Promise<import('./types').RenewalContextResponse> {
+  const query = new URLSearchParams();
+  query.set('type', params.type);
+  query.set('id', params.id);
+  if (params.documentType) query.set('documentType', params.documentType);
+  if (params.rowId) query.set('rowId', params.rowId);
+  if (params.token) query.set('token', params.token);
+  return request(`/renewals/context?${query.toString()}`);
+}
+
+export async function submitRenewal(payload: {
+  type: 'employee' | 'consumer';
+  id: string;
+  documentType: string;
+  rowId?: string;
+  token?: string;
+  submittedByName: string;
+  submittedByEmail?: string;
+  issueDate?: string;
+  expirationDate?: string;
+  notes?: string;
+  fileName: string;
+  contentType: string;
+  fileBase64: string;
+}): Promise<import('./types').RenewalSubmitResult> {
+  return request('/renewals/submit', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
